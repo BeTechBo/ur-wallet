@@ -12,6 +12,7 @@ import BirthdayEmail from '@/emails/BirthdayEmail'
 import ScheduleEmail from '@/emails/ScheduleEmail'
 import LeaderboardEmail from '@/emails/LeaderboardEmail'
 import GiftEmail from '@/emails/GiftEmail'
+import ResetPasswordEmail from '@/emails/ResetPasswordEmail'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -888,4 +889,78 @@ export async function sendGift(formData: FormData): Promise<{ error?: string } |
   }
 
   revalidatePath('/wallet')
+}
+
+
+// FORGOT PASSWORD
+export async function forgotPassword(formData: FormData) {
+  const email = (formData.get('email') as string)?.trim()
+  if (!email) redirect('/forgot-password?error=Please+enter+your+email+address')
+
+  const adminClient = createAdminClient()
+  const { data, error } = await adminClient.auth.admin.generateLink({
+    type: 'recovery',
+    email,
+  })
+
+  if (error) {
+    // Do not leak whether the email exists unless it's an unexpected server failure
+    console.error('Password recovery link error:', error.message)
+    redirect('/forgot-password?success=1')
+  }
+
+  const hashedToken = data?.properties?.hashed_token
+  if (hashedToken) {
+    const resetUrl = `${siteUrl}/auth/reset-password?token_hash=${encodeURIComponent(hashedToken)}&type=recovery`
+    try {
+      const htmlStr = await render(ResetPasswordEmail({ resetUrl }) as React.ReactElement)
+      await transporter.sendMail({
+        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
+        to: email,
+        subject: 'Reset your UR Wallet password',
+        html: htmlStr,
+      })
+    } catch (e: any) {
+      console.error('Failed to send reset email:', e)
+      redirect('/forgot-password?error=Could+not+send+reset+email.+Please+try+again+later.')
+    }
+  }
+
+  redirect('/forgot-password?success=1')
+}
+
+// UPDATE PASSWORD (called from /auth/reset-password after user clicks email link)
+export async function updatePassword(formData: FormData) {
+  const password = formData.get('password') as string
+  const confirmPassword = formData.get('confirmPassword') as string
+  const tokenHash = (formData.get('tokenHash') as string)?.trim() || ''
+
+  const tokenQuery = tokenHash ? `&token_hash=${encodeURIComponent(tokenHash)}&type=recovery` : ''
+
+  if (!password || password.length < 6) {
+    redirect(`/auth/reset-password?error=Password+must+be+at+least+6+characters${tokenQuery}`)
+  }
+  if (password !== confirmPassword) {
+    redirect(`/auth/reset-password?error=Passwords+do+not+match${tokenQuery}`)
+  }
+
+  const supabase = await createClient()
+
+  if (tokenHash) {
+    const { error: verifyError } = await supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: 'recovery',
+    })
+    if (verifyError) {
+      redirect('/auth/reset-password?error=This+reset+link+is+invalid+or+has+expired.+Please+request+a+new+one.')
+    }
+  }
+
+  const { error } = await supabase.auth.updateUser({ password })
+
+  if (error) {
+    redirect(`/auth/reset-password?error=${encodeURIComponent(error.message)}`)
+  }
+
+  redirect('/wallet?reset=1')
 }

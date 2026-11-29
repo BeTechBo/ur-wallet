@@ -1,16 +1,61 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { logout } from '@/app/actions';
 import { LogOut } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { createClient } from '@/utils/supabase/client';
 
-export default function Navbar() {
+interface NavbarProps {
+  initialIsLoggedIn?: boolean;
+}
+
+export default function Navbar({ initialIsLoggedIn = false }: NavbarProps) {
+  const pathname = usePathname();
+  const [isLoggedIn, setIsLoggedIn] = useState(initialIsLoggedIn);
+
+  useEffect(() => {
+    const supabase = createClient();
+    let active = true;
+
+    supabase.auth.getUser().then(({ data }) => {
+      if (active) {
+        setIsLoggedIn(Boolean(data?.user));
+      }
+    });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) {
+        setIsLoggedIn(Boolean(session?.user));
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription?.subscription?.unsubscribe();
+    };
+  }, [pathname]);
+
+  const isPublicAuthPage =
+    pathname === '/' ||
+    pathname.startsWith('/forgot-password') ||
+    pathname.startsWith('/auth');
+
+  const showLogout = isLoggedIn && !isPublicAuthPage;
+
+  const logoHref = pathname.startsWith('/admin')
+    ? '/admin'
+    : showLogout
+      ? '/wallet'
+      : '/';
+
   return (
     <nav className="w-full bg-white border-b border-secondary shadow-sm">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between h-24 items-center">
 
-          <Link href="/wallet" className="flex items-center space-x-4">
+          <Link href={logoHref} className="flex items-center space-x-4">
             <div className="bg-white rounded-full overflow-hidden border border-secondary shadow-sm">
               <img src="/logo.jpg" alt="Logo" className="h-20 w-20 object-cover" />
             </div>
@@ -39,16 +84,18 @@ export default function Navbar() {
               </svg>
             </a>
 
-            <form action={logout}>
-              <button
-                type="submit"
-                title="Log out"
-                className="flex items-center gap-2 text-sm font-semibold text-foreground/60 hover:text-red-600 transition-colors px-3 py-2 bg-secondary/40 hover:bg-red-50 rounded-full border border-secondary hover:border-red-200"
-              >
-                <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Log out</span>
-              </button>
-            </form>
+            {showLogout && (
+              <form action={logout}>
+                <button
+                  type="submit"
+                  title="Log out"
+                  className="flex items-center gap-2 text-sm font-semibold text-foreground/60 hover:text-red-600 transition-colors px-3 py-2 bg-secondary/40 hover:bg-red-50 rounded-full border border-secondary hover:border-red-200"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span className="hidden sm:inline">Log out</span>
+                </button>
+              </form>
+            )}
           </div>
 
         </div>
