@@ -185,9 +185,21 @@ export default function DailyChallengeAdmin({
         </div>
 
         {availableCharacters.length > 0 && (
-          <SubmitButton className="w-full sm:w-auto rounded-xl bg-primary hover:bg-primary/90 text-white font-semibold px-6 py-3 text-sm transition">
-            Add to Daily Challenges
-          </SubmitButton>
+          <div className="space-y-3">
+            <label className="flex items-center gap-2.5 text-xs font-semibold text-foreground/80 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                name="sendAlert"
+                defaultChecked
+                className="w-4 h-4 rounded border-secondary/40 text-primary focus:ring-primary"
+              />
+              <span>Automatically send Live Puzzle BCC email to all members</span>
+            </label>
+
+            <SubmitButton className="w-full sm:w-auto rounded-xl bg-primary hover:bg-primary/90 text-white font-semibold px-6 py-3 text-sm transition">
+              Add to Daily Challenges
+            </SubmitButton>
+          </div>
         )}
       </form>
 

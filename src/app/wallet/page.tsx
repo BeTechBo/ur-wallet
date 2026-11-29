@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { calculateRankTrends } from '@/lib/rankTrends';
 import { redirect } from 'next/navigation';
 import { BIBLE_CHARACTERS } from '@/data/bible-characters';
+import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
 import WalletTabs from './WalletTabs';
 
 export default async function WalletPage(props: {
@@ -21,12 +22,7 @@ export default async function WalletPage(props: {
   const adminClient = createAdminClient();
   const monthYear = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
 
-  const nowEgypt = new Date(Date.now() + 3 * 60 * 60 * 1000);
-  const egyptHour = nowEgypt.getUTCHours();
-  const cutoffDaysBack = egyptHour < 22 ? 1 : 0;
-  const cutoff = new Date(nowEgypt);
-  cutoff.setUTCDate(cutoff.getUTCDate() - cutoffDaysBack);
-  const cutoffStr = cutoff.toISOString().split('T')[0];
+  const cutoffStr = getCairoChallengeCutoffDate(20);
 
   // Run independent database queries in parallel for fast page loads
   const [

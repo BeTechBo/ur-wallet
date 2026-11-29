@@ -58,7 +58,7 @@ function NoChallengeCard() {
         <p className="text-sm text-[#2E4034]/50 max-w-xs mx-auto leading-relaxed">
           A new mystery character goes live every day. Check back tonight.
         </p>
-        <p className="text-xs text-[#2E4034]/30 font-medium pt-2">Updates daily at 10:00 PM</p>
+        <p className="text-xs text-[#2E4034]/30 font-medium pt-2">Updates daily at 8:00 PM</p>
       </div>
     </div>
   )

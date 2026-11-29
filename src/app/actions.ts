@@ -3,6 +3,7 @@
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { PACKAGES } from '@/lib/packages'
+import { getCairoDateAndHour } from '@/lib/egyptTime'
 import nodemailer from 'nodemailer'
 import { render } from '@react-email/render'
 import WelcomeEmail from '@/emails/WelcomeEmail'
@@ -695,13 +696,13 @@ export async function resetTestCharacters() {
 // ADMIN: SET TODAY'S CHALLENGE
 export async function setDailyChallenge(formData: FormData) {
   const characterId = formData.get('characterId') as string
+  const sendAlert = formData.get('sendAlert') === 'on'
   if (!characterId) return
 
   const adminClient = createAdminClient()
 
-  // Get today's date in Egypt timezone (UTC+3)
-  const nowEgypt = new Date(Date.now() + 3 * 60 * 60 * 1000)
-  const todayEgypt = nowEgypt.toISOString().split('T')[0]
+  // Get today's date in Egypt timezone (Africa/Cairo)
+  const { dateStr: todayEgypt } = getCairoDateAndHour()
 
   // Block re-use of characters already used on PRIOR days
   const { data: existingPast } = await adminClient
@@ -718,21 +719,25 @@ export async function setDailyChallenge(formData: FormData) {
   }
 
   // Delete today's existing challenge if admin is changing it.
-  // Foreign key cascade automatically cleans up submissions for today's replaced challenge,
-  // allowing a fresh test or new active challenge with 0 solvers.
   await adminClient
     .from('daily_challenges')
     .delete()
     .eq('active_date', todayEgypt)
 
   // Insert the new active challenge
-  const { error: insertError } = await adminClient.from('daily_challenges').insert({
-    character_id: characterId,
-    active_date: todayEgypt,
-  })
+  const { data: insertedChallenge, error: insertError } = await adminClient
+    .from('daily_challenges')
+    .insert({
+      character_id: characterId,
+      active_date: todayEgypt,
+    })
+    .select('id')
+    .single()
 
   if (insertError) {
     console.error('Failed to set daily challenge:', insertError)
+  } else if (sendAlert) {
+    await sendDailyPuzzleAlert(insertedChallenge?.id)
   }
 
   revalidatePath('/admin')
@@ -967,7 +972,7 @@ export async function updatePassword(formData: FormData) {
 }
 
 // ADMIN: SEND DAILY PUZZLE LIVE ALERT TO ALL MEMBERS VIA BCC
-export async function sendDailyPuzzleAlert(): Promise<{ success?: boolean; count?: number; error?: string }> {
+export async function sendDailyPuzzleAlert(challengeId?: string): Promise<{ success?: boolean; count?: number; error?: string }> {
   try {
     const adminClient = createAdminClient()
     const { data: users, error } = await adminClient
@@ -1008,9 +1013,118 @@ export async function sendDailyPuzzleAlert(): Promise<{ success?: boolean; count
       })
     }
 
+    // Stamp alert_sent_at if column exists so automated cron skips double-sending
+    try {
+      const targetDate = getCairoDateAndHour().dateStr
+      if (challengeId) {
+        await adminClient
+          .from('daily_challenges')
+          .update({ alert_sent_at: new Date().toISOString() })
+          .eq('id', challengeId)
+      } else {
+        await adminClient
+          .from('daily_challenges')
+          .update({ alert_sent_at: new Date().toISOString() })
+          .eq('active_date', targetDate)
+      }
+    } catch {
+      // Column alert_sent_at may not exist yet
+    }
+
     return { success: true, count: emails.length }
   } catch (e: any) {
     console.error('Failed to send daily puzzle alert:', e)
     return { error: e?.message || 'Failed to send puzzle alert email.' }
+  }
+}
+
+// CRON: AUTO-PUBLISH (IF NEEDED) AND SEND 8:00 PM EGYPT DAILY PUZZLE ALERT
+export async function runDailyPuzzleCron(): Promise<{
+  success: boolean
+  skipped?: boolean
+  reason?: string
+  characterId?: string
+  alertCount?: number
+  error?: string
+}> {
+  try {
+    const adminClient = createAdminClient()
+    const { dateStr: todayEgypt } = getCairoDateAndHour()
+
+    // Check if today already has a challenge
+    let todayChallenge: { id: string; character_id: string; alert_sent_at?: string | null } | null = null
+    const withCol = await adminClient
+      .from('daily_challenges')
+      .select('id, character_id, alert_sent_at')
+      .eq('active_date', todayEgypt)
+      .maybeSingle()
+
+    if (withCol.error) {
+      // Fallback if alert_sent_at column hasn't been added yet
+      const withoutCol = await adminClient
+        .from('daily_challenges')
+        .select('id, character_id')
+        .eq('active_date', todayEgypt)
+        .maybeSingle()
+      todayChallenge = withoutCol.data || null
+    } else {
+      todayChallenge = withCol.data || null
+    }
+
+    // If no challenge is set for today yet, pick a random unused character
+    if (!todayChallenge) {
+      const { BIBLE_CHARACTERS } = await import('@/data/bible-characters')
+      const { data: usedRows } = await adminClient
+        .from('daily_challenges')
+        .select('character_id')
+      const usedSet = new Set((usedRows || []).map((r: any) => r.character_id))
+      const available = BIBLE_CHARACTERS.filter(c => !usedSet.has(c.id))
+
+      if (available.length === 0) {
+        return { success: false, error: 'No unused Bible characters remaining.' }
+      }
+
+      const chosen = available[Math.floor(Math.random() * available.length)]
+      const { data: inserted, error: insertErr } = await adminClient
+        .from('daily_challenges')
+        .insert({
+          character_id: chosen.id,
+          active_date: todayEgypt,
+        })
+        .select('id, character_id')
+        .single()
+
+      if (insertErr || !inserted) {
+        return { success: false, error: insertErr?.message || 'Failed to create daily challenge.' }
+      }
+
+      todayChallenge = inserted
+    }
+
+    if (todayChallenge.alert_sent_at) {
+      return {
+        success: true,
+        skipped: true,
+        reason: 'Alert already sent for today.',
+        characterId: todayChallenge.character_id,
+      }
+    }
+
+    const alertRes = await sendDailyPuzzleAlert(todayChallenge.id)
+    if (alertRes.error) {
+      return { success: false, error: alertRes.error }
+    }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+
+    return {
+      success: true,
+      characterId: todayChallenge.character_id,
+      alertCount: alertRes.count,
+    }
+  } catch (e: any) {
+    console.error('Daily puzzle cron failed:', e)
+    return { success: false, error: e?.message || 'Daily puzzle cron failed.' }
   }
 }

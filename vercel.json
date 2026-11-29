@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/puzzle",
+      "schedule": "0 18 * * *"
+    }
+  ]
+}

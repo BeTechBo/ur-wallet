@@ -3,6 +3,7 @@ import { registerMember, distributeVerses, sendBirthdayAction, distributeSchedul
 import { createAdminClient } from '@/utils/supabase/admin';
 import { cookies } from 'next/headers';
 import { calculateRankTrends } from '@/lib/rankTrends';
+import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
 import AwardForm from './AwardForm';
 import AdminSchedule from './AdminSchedule';
 import MemoriesAdmin from './MemoriesAdmin';
@@ -42,12 +43,7 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
   }[] = [];
   let usedCharacterIds: string[] = [];
   try {
-    const nowEgypt = new Date(Date.now() + 3 * 60 * 60 * 1000);
-    const egyptHour = nowEgypt.getUTCHours();
-    const cutoffDaysBack = egyptHour < 22 ? 1 : 0;
-    const cutoff = new Date(nowEgypt);
-    cutoff.setUTCDate(cutoff.getUTCDate() - cutoffDaysBack);
-    const cutoffStr = cutoff.toISOString().split('T')[0];
+    const cutoffStr = getCairoChallengeCutoffDate(20);
 
     // All-time used characters (for no-repeat logic)
     const { data: allChallenges } = await adminClient
