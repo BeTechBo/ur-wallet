@@ -13,6 +13,7 @@ import ScheduleEmail from '@/emails/ScheduleEmail'
 import LeaderboardEmail from '@/emails/LeaderboardEmail'
 import GiftEmail from '@/emails/GiftEmail'
 import ResetPasswordEmail from '@/emails/ResetPasswordEmail'
+import DailyPuzzleEmail from '@/emails/DailyPuzzleEmail'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -963,4 +964,53 @@ export async function updatePassword(formData: FormData) {
   }
 
   redirect('/wallet?reset=1')
+}
+
+// ADMIN: SEND DAILY PUZZLE LIVE ALERT TO ALL MEMBERS VIA BCC
+export async function sendDailyPuzzleAlert(): Promise<{ success?: boolean; count?: number; error?: string }> {
+  try {
+    const adminClient = createAdminClient()
+    const { data: users, error } = await adminClient
+      .from('profiles')
+      .select('email')
+      .eq('role', 'user')
+
+    if (error) {
+      return { error: error.message }
+    }
+
+    const emails = Array.from(
+      new Set(
+        (users || [])
+          .map((u) => (u.email || '').trim())
+          .filter((e) => e.includes('@'))
+      )
+    )
+
+    if (emails.length === 0) {
+      return { error: 'No member emails found.' }
+    }
+
+    const htmlStr = await render(
+      DailyPuzzleEmail({ loginUrl: `${siteUrl}/` }) as React.ReactElement
+    )
+
+    // Send in up to 45-recipient BCC batches so all ~80 members receive it simultaneously in 1-2 sends
+    const BATCH_SIZE = 45
+    for (let i = 0; i < emails.length; i += BATCH_SIZE) {
+      const bccBatch = emails.slice(i, i + BATCH_SIZE)
+      await transporter.sendMail({
+        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
+        to: process.env.GMAIL_USER,
+        bcc: bccBatch,
+        subject: '⚡ New Daily Quest Puzzle Is Live Now!',
+        html: htmlStr,
+      })
+    }
+
+    return { success: true, count: emails.length }
+  } catch (e: any) {
+    console.error('Failed to send daily puzzle alert:', e)
+    return { error: e?.message || 'Failed to send puzzle alert email.' }
+  }
 }

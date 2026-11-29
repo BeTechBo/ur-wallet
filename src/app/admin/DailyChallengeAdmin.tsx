@@ -2,6 +2,7 @@ import { BookOpen, CalendarDays, Users, CheckCircle2, RotateCcw, Archive } from 
 import { BIBLE_CHARACTERS } from '@/data/bible-characters'
 import { setDailyChallenge, resetDailyChallenge, resetTestCharacters } from '@/app/actions'
 import { SubmitButton } from '@/components/SubmitButton'
+import PuzzleAlertButton from './PuzzleAlertButton'
 
 type SolverInfo = {
   userId: string
@@ -101,6 +102,7 @@ export default function DailyChallengeAdmin({
                 <Users className="w-3 h-3" />
                 {todaySolverCount} {todaySolverCount === 1 ? 'solver' : 'solvers'} so far
               </div>
+              <PuzzleAlertButton />
             </div>
 
             {/* Solvers List */}
