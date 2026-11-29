@@ -129,7 +129,7 @@ export default function DailyChallengeAdmin({
                       </div>
                       <div className="flex items-center gap-3 font-semibold">
                         <span className="text-foreground/40 text-[11px]">
-                          {new Date(s.solvedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {new Date(s.solvedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })}
                         </span>
                         <span className="text-[#D97746] font-black">
                           +{s.coinsAwarded} coins
@@ -267,7 +267,7 @@ export default function DailyChallengeAdmin({
                               </div>
                               <div className="flex items-center gap-2 font-medium">
                                 <span className="text-foreground/40 text-[10px]">
-                                  {new Date(s.solvedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  {new Date(s.solvedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })}
                                 </span>
                                 <span className="font-bold text-[#D97746]">+{s.coinsAwarded}</span>
                               </div>

@@ -1,13 +1,16 @@
+'use client';
+
 import Link from 'next/link';
-import { Cross } from 'lucide-react';
+import { logout } from '@/app/actions';
+import { LogOut } from 'lucide-react';
 
 export default function Navbar() {
   return (
     <nav className="w-full bg-white border-b border-secondary shadow-sm">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between h-24 items-center">
-          
-          <Link href="/" className="flex items-center space-x-4">
+
+          <Link href="/wallet" className="flex items-center space-x-4">
             <div className="bg-white rounded-full overflow-hidden border border-secondary shadow-sm">
               <img src="/logo.jpg" alt="Logo" className="h-20 w-20 object-cover" />
             </div>
@@ -20,11 +23,11 @@ export default function Navbar() {
               </span>
             </div>
           </Link>
-          
-          <div className="flex items-center gap-4">
-            <a 
-              href="https://www.instagram.com/the_upper_room_gathering" 
-              target="_blank" 
+
+          <div className="flex items-center gap-3">
+            <a
+              href="https://www.instagram.com/the_upper_room_gathering"
+              target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-2 text-purple-600 hover:text-purple-700 transition-colors p-2 bg-purple-50 hover:bg-purple-100 rounded-full border border-purple-200"
               title="Follow us on Instagram"
@@ -35,7 +38,19 @@ export default function Navbar() {
                 <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
               </svg>
             </a>
+
+            <form action={logout}>
+              <button
+                type="submit"
+                title="Log out"
+                className="flex items-center gap-2 text-sm font-semibold text-foreground/60 hover:text-red-600 transition-colors px-3 py-2 bg-secondary/40 hover:bg-red-50 rounded-full border border-secondary hover:border-red-200"
+              >
+                <LogOut className="w-4 h-4" />
+                <span className="hidden sm:inline">Log out</span>
+              </button>
+            </form>
           </div>
+
         </div>
       </div>
     </nav>
