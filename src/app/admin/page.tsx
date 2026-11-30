@@ -382,18 +382,6 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
             </div>
             
             <div className="mt-auto space-y-4">
-              <div>
-                <label className="block text-[11px] font-bold text-foreground/50 uppercase tracking-widest mb-2">Select Target</label>
-                <select 
-                  name="userId" 
-                  className="w-full px-4 py-2 border border-secondary/30 rounded-xl focus:ring-2 focus:ring-secondary/20 focus:border-secondary text-sm bg-gray-50 outline-none transition-all"
-                >
-                  <option value="all">Unsent Members (Batch 20)</option>
-                  {users?.map(u => (
-                    <option key={u.id} value={u.id}>{u.full_name || u.email}</option>
-                  ))}
-                </select>
-              </div>
               <SubmitButton loadingText="Sending..." className="w-full border-2 border-secondary text-secondary py-3 rounded-xl text-sm font-bold hover:bg-secondary hover:text-white transition-colors cursor-pointer">
                 Send Schedule Emails
               </SubmitButton>
@@ -494,19 +482,6 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
                 placeholder="e.g. Huge congratulations to our leaders! Keep up the wonderful spirit!" 
                 className="w-full px-4 py-2 border border-secondary/30 rounded-xl focus:ring-2 focus:ring-secondary/20 focus:border-secondary text-sm bg-gray-50 outline-none transition-all placeholder:text-gray-400"
               />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-foreground/50 uppercase tracking-widest mb-2">Select Target</label>
-              <select 
-                name="userId" 
-                className="w-full px-4 py-2 border border-secondary/30 rounded-xl focus:ring-2 focus:ring-secondary/20 focus:border-secondary text-sm bg-gray-50 outline-none transition-all"
-              >
-                <option value="all">Unsent Members (Batch 20)</option>
-                {users?.map(u => (
-                  <option key={u.id} value={u.id}>{u.full_name || u.email}</option>
-                ))}
-              </select>
             </div>
 
             <SubmitButton loadingText="Sending Top 5 Emails..." className="w-full bg-amber-500 hover:bg-amber-600 text-white py-3 rounded-xl text-sm font-bold shadow-sm transition-colors cursor-pointer flex items-center justify-center gap-2">
