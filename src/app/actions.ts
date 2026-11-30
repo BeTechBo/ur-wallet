@@ -402,21 +402,20 @@ export async function sendBirthdayAction(formData: FormData) {
 // DISTRIBUTE SCHEDULE
 export async function distributeSchedule(formData: FormData) {
   const adminClient = createAdminClient()
-  const targetUserId = formData.get('userId') as string;
   const eventIds = formData.getAll('eventIds') as string[];
-  
+
   if (eventIds.length === 0) return;
-  
+
   const { data: events } = await adminClient.from('events').select('*').in('id', eventIds);
   if (!events || events.length === 0) return;
-  
+
   const daysMap = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  
+
   events.sort((a, b) => {
     if (a.day_of_week !== b.day_of_week) return a.day_of_week - b.day_of_week;
     return a.start_time.localeCompare(b.start_time);
   });
-  
+
   const formattedEvents = events.map(e => ({
     id: e.id,
     title: e.title,
@@ -425,63 +424,56 @@ export async function distributeSchedule(formData: FormData) {
     time: e.end_time ? `${e.start_time} - ${e.end_time}` : e.start_time,
   }));
 
-  let targetUsers: any[] = [];
-  
-  if (targetUserId && targetUserId !== 'all') {
-    const { data } = await adminClient.from('profiles').select('id, email, full_name').eq('role', 'user').eq('id', targetUserId);
-    targetUsers = data || [];
-  } else {
-    // BATCHING MODE: Get users who haven't received a schedule in the last 6 days
-    const sixDaysAgo = new Date();
-    sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
-    sixDaysAgo.setUTCHours(0, 0, 0, 0);
-    
-    const { data: recentLogs } = await adminClient
-      .from('schedule_logs')
-      .select('user_id')
-      .gte('created_at', sixDaysAgo.toISOString());
-      
-    const usersWithSchedule = new Set(recentLogs?.map(v => v.user_id) || []);
-    
-    const { data: allUsers } = await adminClient.from('profiles').select('id, email, full_name').eq('role', 'user');
-    if (allUsers) {
-      targetUsers = allUsers.filter(u => !usersWithSchedule.has(u.id)).slice(0, 20);
-    }
-  }
-  
-  if (targetUsers.length === 0) return;
-  
-  const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
-  
-  for (const user of targetUsers) {
-    // Insert log
-    await adminClient.from('schedule_logs').insert({ user_id: user.id });
-    
+  // BCC MODE: Get all members who haven't received a schedule in the last 6 days
+  const sixDaysAgo = new Date();
+  sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
+  sixDaysAgo.setUTCHours(0, 0, 0, 0);
+
+  const { data: recentLogs } = await adminClient
+    .from('schedule_logs')
+    .select('user_id')
+    .gte('created_at', sixDaysAgo.toISOString());
+
+  const usersWithSchedule = new Set(recentLogs?.map(v => v.user_id) || []);
+
+  const { data: allUsers } = await adminClient
+    .from('profiles')
+    .select('id, email, full_name')
+    .eq('role', 'user');
+
+  const targetUsers = (allUsers || []).filter(u => !usersWithSchedule.has(u.id));
+  if (targetUsers.length === 0) { revalidatePath('/admin'); return; }
+
+  // Render one HTML for everyone (no personalization)
+  const htmlStr = await render(ScheduleEmail({ events: formattedEvents }) as React.ReactElement);
+
+  // Bulk-insert schedule_logs for all recipients
+  await adminClient.from('schedule_logs').insert(targetUsers.map(u => ({ user_id: u.id })));
+
+  // Send in BCC batches of 45
+  const BCC_BATCH = 45;
+  const emails = targetUsers.map(u => u.email).filter(Boolean);
+  for (let i = 0; i < emails.length; i += BCC_BATCH) {
+    const batch = emails.slice(i, i + BCC_BATCH);
     try {
-      const htmlStr = await render(ScheduleEmail({ 
-        userName: user.full_name || user.email.split('@')[0] || 'there',
-        events: formattedEvents
-      }) as React.ReactElement)
       await transporter.sendMail({
         from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: user.email,
-        subject: 'Your Weekly Schedule from The Upper Room',
+        to: process.env.GMAIL_USER,
+        bcc: batch.join(', '),
+        subject: 'Weekly Schedule from The Upper Room',
         html: htmlStr,
-      })
-    } catch(e) {
-      console.error('Email failed to send:', e)
+      });
+    } catch (e) {
+      console.error('Schedule BCC email failed for batch starting at ' + i + ':', e);
     }
-    
-    await delay(1500);
   }
-  
+
   revalidatePath('/admin');
 }
 
 // DISTRIBUTE TOP 5 LEADERBOARD
 export async function distributeLeaderboard(formData: FormData) {
   const adminClient = createAdminClient();
-  const targetUserId = formData.get('userId') as string;
   const customNote = (formData.get('customNote') as string)?.trim() || undefined;
 
   // 1. Calculate live top 5 from DB
@@ -518,60 +510,53 @@ export async function distributeLeaderboard(formData: FormData) {
     points: u.points,
   }));
 
-  // 2. Resolve target users
-  let targetUsers: any[] = [];
+  // 2. BCC MODE: Get all members who haven't received leaderboard in the last 6 days
+  const sixDaysAgo = new Date();
+  sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
+  sixDaysAgo.setUTCHours(0, 0, 0, 0);
 
-  if (targetUserId && targetUserId !== 'all') {
-    targetUsers = allUsers.filter(u => u.id === targetUserId);
-  } else {
-    // BATCHING MODE: 20 users who haven't received the leaderboard email in the last 6 days
-    const sixDaysAgo = new Date();
-    sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
-    sixDaysAgo.setUTCHours(0, 0, 0, 0);
-
-    let recentUserIds = new Set<string>();
-    try {
-      const { data: recentLogs } = await adminClient
-        .from('leaderboard_logs')
-        .select('user_id')
-        .gte('created_at', sixDaysAgo.toISOString());
-      recentUserIds = new Set(recentLogs?.map(v => v.user_id) || []);
-    } catch (e) {
-      console.warn('leaderboard_logs query failed (table may not exist yet):', e);
-    }
-
-    targetUsers = allUsers.filter(u => !recentUserIds.has(u.id)).slice(0, 20);
+  let recentUserIds = new Set<string>();
+  try {
+    const { data: recentLogs } = await adminClient
+      .from('leaderboard_logs')
+      .select('user_id')
+      .gte('created_at', sixDaysAgo.toISOString());
+    recentUserIds = new Set(recentLogs?.map(v => v.user_id) || []);
+  } catch (e) {
+    console.warn('leaderboard_logs query failed (table may not exist yet):', e);
   }
 
-  if (targetUsers.length === 0) return;
+  const targetUsers = allUsers.filter(u => !recentUserIds.has(u.id));
+  if (targetUsers.length === 0) { revalidatePath('/admin'); return; }
 
-  const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
-
-  // 3. Send emails
+  // 3. Render one HTML for everyone (no personalization)
+  const sendId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
-  for (const user of targetUsers) {
-    const sendId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const htmlStr = await render(LeaderboardEmail({
+    leaders: top5,
+    customNote,
+    walletUrl: `${siteUrl}/wallet`,
+    sendId,
+  }) as React.ReactElement);
 
+  // 4. Bulk-insert leaderboard_logs for all recipients
+  try {
+    await adminClient.from('leaderboard_logs').insert(targetUsers.map(u => ({ user_id: u.id })));
+  } catch (e) {
+    console.warn('Failed to bulk insert leaderboard_logs:', e);
+  }
+
+  // 5. Send in BCC batches of 45
+  const BCC_BATCH = 45;
+  const emails = targetUsers.map(u => u.email).filter(Boolean);
+  for (let i = 0; i < emails.length; i += BCC_BATCH) {
+    const batch = emails.slice(i, i + BCC_BATCH);
     try {
-      // Log distribution
-      await adminClient.from('leaderboard_logs').insert({ user_id: user.id });
-    } catch (e) {
-      console.warn('Failed to insert into leaderboard_logs:', e);
-    }
-
-    try {
-      const htmlStr = await render(LeaderboardEmail({
-        userName: user.full_name || user.email.split('@')[0] || 'there',
-        leaders: top5,
-        customNote,
-        walletUrl: `${siteUrl}/wallet`,
-        sendId,
-      }) as React.ReactElement);
-
       await transporter.sendMail({
         from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: user.email,
+        to: process.env.GMAIL_USER,
+        bcc: batch.join(', '),
         subject: `Celebrating Our Top 5! 🏆 (${dateStr}) | The Upper Room`,
         html: htmlStr,
         headers: {
@@ -579,10 +564,8 @@ export async function distributeLeaderboard(formData: FormData) {
         },
       });
     } catch (e) {
-      console.error('Leaderboard email failed to send to ' + user.email + ':', e);
+      console.error('Leaderboard BCC email failed for batch starting at ' + i + ':', e);
     }
-
-    await delay(1500);
   }
 
   revalidatePath('/admin');

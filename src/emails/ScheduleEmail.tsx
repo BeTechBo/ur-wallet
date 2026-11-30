@@ -10,11 +10,10 @@ interface ScheduleEvent {
 }
 
 interface ScheduleEmailProps {
-  userName: string;
   events: ScheduleEvent[];
 }
 
-export default function ScheduleEmail({ userName = 'there', events = [] }: ScheduleEmailProps) {
+export default function ScheduleEmail({ events = [] }: ScheduleEmailProps) {
   return (
     <Html>
       <Head />
@@ -28,7 +27,6 @@ export default function ScheduleEmail({ userName = 'there', events = [] }: Sched
           </Section>
 
           <Section style={body}>
-            <Text style={greeting}>Hello {userName},</Text>
             <Text style={text}>
               Here is the schedule for our upcoming meetings this week. We hope you can join us!
             </Text>

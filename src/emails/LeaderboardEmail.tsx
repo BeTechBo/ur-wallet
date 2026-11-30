@@ -8,7 +8,6 @@ export interface LeaderboardMember {
 }
 
 interface LeaderboardEmailProps {
-  userName?: string;
   leaders?: LeaderboardMember[];
   customNote?: string;
   walletUrl?: string;
@@ -16,7 +15,6 @@ interface LeaderboardEmailProps {
 }
 
 export default function LeaderboardEmail({
-  userName = 'there',
   leaders = [
     { rank: 1, name: 'David Samir', points: 420 },
     { rank: 2, name: 'Mary Nabil', points: 380 },
@@ -28,6 +26,7 @@ export default function LeaderboardEmail({
   walletUrl = 'https://urwallet.vercel.app/wallet',
   sendId,
 }: LeaderboardEmailProps) {
+  // BCC broadcast — no personalized greeting
   const top1 = leaders.find(l => l.rank === 1) || leaders[0];
   const top2 = leaders.find(l => l.rank === 2) || leaders[1];
   const top3 = leaders.find(l => l.rank === 3) || leaders[2];
@@ -58,8 +57,7 @@ export default function LeaderboardEmail({
           </Section>
 
           <Section style={content}>
-            {/* Warm Greeting */}
-            <Text style={greeting}>Hello {userName},</Text>
+            {/* Broadcast intro */}
             <Text style={introText}>
               We are so grateful for each one of you in our Upper Room family! This week, we celebrate our brothers and sisters who are shining bright on our fellowship leaderboard:
             </Text>
