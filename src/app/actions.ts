@@ -33,6 +33,43 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ||
   (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : 
   (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'))
 
+/**
+ * Send a broadcast email via BCC in batches of up to 95 recipients.
+ * Gmail SMTP caps total recipients per message at 100 (To + BCC), so 95 keeps
+ * our ~80 members in 1 single email while protecting against future growth.
+ */
+async function sendBccBroadcast({
+  emails,
+  subject,
+  html,
+  headers,
+  context,
+}: {
+  emails: string[]
+  subject: string
+  html: string
+  headers?: Record<string, string>
+  context: string
+}) {
+  const BATCH_SIZE = 95
+  for (let i = 0; i < emails.length; i += BATCH_SIZE) {
+    const batch = emails.slice(i, i + BATCH_SIZE)
+    try {
+      await transporter.sendMail({
+        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
+        to: process.env.GMAIL_USER,
+        bcc: batch,
+        subject,
+        html,
+        ...(headers ? { headers } : {}),
+      })
+    } catch (e) {
+      console.error(`${context} BCC email failed for batch starting at ${i}:`, e)
+      throw e
+    }
+  }
+}
+
 // LOGIN
 export async function login(formData: FormData) {
   const email = formData.get('email') as string
@@ -450,22 +487,17 @@ export async function distributeSchedule(formData: FormData) {
   // Bulk-insert schedule_logs for all recipients
   await adminClient.from('schedule_logs').insert(targetUsers.map(u => ({ user_id: u.id })));
 
-  // Send in BCC batches of 45
-  const BCC_BATCH = 45;
+  // Send BCC broadcast (1 email when <= 95 members)
   const emails = targetUsers.map(u => u.email).filter(Boolean);
-  for (let i = 0; i < emails.length; i += BCC_BATCH) {
-    const batch = emails.slice(i, i + BCC_BATCH);
-    try {
-      await transporter.sendMail({
-        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: process.env.GMAIL_USER,
-        bcc: batch.join(', '),
-        subject: 'Weekly Schedule from The Upper Room',
-        html: htmlStr,
-      });
-    } catch (e) {
-      console.error('Schedule BCC email failed for batch starting at ' + i + ':', e);
-    }
+  try {
+    await sendBccBroadcast({
+      emails,
+      subject: 'Weekly Schedule from The Upper Room',
+      html: htmlStr,
+      context: 'Schedule',
+    });
+  } catch {
+    // Error already logged in sendBccBroadcast
   }
 
   revalidatePath('/admin');
@@ -547,25 +579,20 @@ export async function distributeLeaderboard(formData: FormData) {
     console.warn('Failed to bulk insert leaderboard_logs:', e);
   }
 
-  // 5. Send in BCC batches of 45
-  const BCC_BATCH = 45;
+  // 5. Send BCC broadcast (1 email when <= 95 members)
   const emails = targetUsers.map(u => u.email).filter(Boolean);
-  for (let i = 0; i < emails.length; i += BCC_BATCH) {
-    const batch = emails.slice(i, i + BCC_BATCH);
-    try {
-      await transporter.sendMail({
-        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: process.env.GMAIL_USER,
-        bcc: batch.join(', '),
-        subject: `Celebrating Our Top 5! 🏆 (${dateStr}) | The Upper Room`,
-        html: htmlStr,
-        headers: {
-          'X-Entity-Ref-ID': sendId,
-        },
-      });
-    } catch (e) {
-      console.error('Leaderboard BCC email failed for batch starting at ' + i + ':', e);
-    }
+  try {
+    await sendBccBroadcast({
+      emails,
+      subject: `Celebrating Our Top 5! 🏆 (${dateStr}) | The Upper Room`,
+      html: htmlStr,
+      headers: {
+        'X-Entity-Ref-ID': sendId,
+      },
+      context: 'Leaderboard',
+    });
+  } catch {
+    // Error already logged in sendBccBroadcast
   }
 
   revalidatePath('/admin');
@@ -983,18 +1010,12 @@ export async function sendDailyPuzzleAlert(challengeId?: string): Promise<{ succ
       DailyPuzzleEmail({ loginUrl: `${siteUrl}/` }) as React.ReactElement
     )
 
-    // Send in up to 45-recipient BCC batches so all ~80 members receive it simultaneously in 1-2 sends
-    const BATCH_SIZE = 45
-    for (let i = 0; i < emails.length; i += BATCH_SIZE) {
-      const bccBatch = emails.slice(i, i + BATCH_SIZE)
-      await transporter.sendMail({
-        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: process.env.GMAIL_USER,
-        bcc: bccBatch,
-        subject: '⚡ New Daily Quest Puzzle Is Live Now!',
-        html: htmlStr,
-      })
-    }
+    await sendBccBroadcast({
+      emails,
+      subject: '⚡ New Daily Quest Puzzle Is Live Now!',
+      html: htmlStr,
+      context: 'Daily puzzle',
+    })
 
     // Stamp alert_sent_at if column exists so automated cron skips double-sending
     try {

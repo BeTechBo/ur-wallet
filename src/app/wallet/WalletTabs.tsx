@@ -4,7 +4,7 @@ import { useState } from 'react';
 import {
   Trophy, History, BookOpen, Book, Package, Images, Calendar,
   ScrollText, Gift, User, TrendingUp, TrendingDown, Clock,
-  Home, HeartHandshake, Flame, Star, Lightbulb
+  Home, HeartHandshake, Flame, Star, Lightbulb, EyeOff
 } from 'lucide-react';
 import AnimatedWallet from '@/components/AnimatedWallet';
 import URCoin from '@/components/URCoin';
@@ -43,6 +43,7 @@ interface WalletTabsProps {
   fullName: string;
   profile: Profile;
   totalCoins: number;
+  hideRank?: boolean;
   myRank: number;
   rankStrokeColor: string;
   myTrend: RankTrendItem | undefined;
@@ -88,7 +89,7 @@ const TABS = [
 export default function WalletTabs({
   initialTab, passwordResetSuccess,
   userId, email, fullName, profile,
-  totalCoins, myRank, rankStrokeColor, myTrend,
+  totalCoins, hideRank = false, myRank, rankStrokeColor, myTrend,
   txs, collectedPackages, verses,
   memoryAlbums, events,
   todayChallenge, challengeCharacter, userSubmission, submissionsCount,
@@ -123,40 +124,50 @@ export default function WalletTabs({
             <p className="text-sm text-foreground/70 mt-1">Tracking your journey with The Upper Room family.</p>
           </div>
         </div>
-        <div className="mt-6 md:mt-0 flex items-center gap-4 bg-zakhrafa px-6 py-3 rounded-full border border-secondary/50 shadow-sm">
+        <div
+          className="mt-6 md:mt-0 flex items-center gap-4 bg-zakhrafa px-6 py-3 rounded-full border border-secondary/50 shadow-sm"
+          title={hideRank ? 'Ranks are hidden until the end of the semester!' : undefined}
+        >
           <Trophy className="w-6 h-6 text-primary" />
           <div className="flex flex-col">
             <span className="text-[10px] text-foreground/50 font-bold uppercase tracking-widest">Current Rank</span>
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold text-foreground">#{myRank || '-'}</span>
-              {myTrend?.trend === 'up' && (
-                <span
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-black bg-emerald-50 text-emerald-600 border border-emerald-200/80 shadow-xs"
-                  title={`Climbed ${myTrend.diff} ${myTrend.diff === 1 ? 'rank' : 'ranks'}${myTrend.prevRank ? ` (was #${myTrend.prevRank})` : ''}`}
-                >
-                  <TrendingUp className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>{myTrend.diff > 0 ? `+${myTrend.diff}` : ''}</span>
-                </span>
-              )}
-              {myTrend?.trend === 'down' && (
-                <span
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-black bg-rose-50 text-rose-600 border border-rose-200/80 shadow-xs"
-                  title={`Dropped ${myTrend.diff} ${myTrend.diff === 1 ? 'rank' : 'ranks'}${myTrend.prevRank ? ` (was #${myTrend.prevRank})` : ''}`}
-                >
-                  <TrendingDown className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>{myTrend.diff > 0 ? `${myTrend.diff}` : ''}</span>
-                </span>
-              )}
-              {myTrend?.trend === 'pending' && (
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200/70"
-                  title="Points session in progress: Rank trend arrows are settling"
-                >
-                  <Clock className="w-3 h-3" />
-                  <span>Settling</span>
-                </span>
-              )}
-            </div>
+            {hideRank ? (
+              <div className="flex items-center gap-1.5 mt-0.5 text-foreground/80">
+                <EyeOff className="w-4 h-4 text-primary" />
+                <span className="text-sm font-bold tracking-wide">Hidden</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold text-foreground">#{myRank || '-'}</span>
+                {myTrend?.trend === 'up' && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-black bg-emerald-50 text-emerald-600 border border-emerald-200/80 shadow-xs"
+                    title={`Climbed ${myTrend.diff} ${myTrend.diff === 1 ? 'rank' : 'ranks'}${myTrend.prevRank ? ` (was #${myTrend.prevRank})` : ''}`}
+                  >
+                    <TrendingUp className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>{myTrend.diff > 0 ? `+${myTrend.diff}` : ''}</span>
+                  </span>
+                )}
+                {myTrend?.trend === 'down' && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-black bg-rose-50 text-rose-600 border border-rose-200/80 shadow-xs"
+                    title={`Dropped ${myTrend.diff} ${myTrend.diff === 1 ? 'rank' : 'ranks'}${myTrend.prevRank ? ` (was #${myTrend.prevRank})` : ''}`}
+                  >
+                    <TrendingDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>{myTrend.diff > 0 ? `${myTrend.diff}` : ''}</span>
+                  </span>
+                )}
+                {myTrend?.trend === 'pending' && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200/70"
+                    title="Points session in progress: Rank trend arrows are settling"
+                  >
+                    <Clock className="w-3 h-3" />
+                    <span>Settling</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

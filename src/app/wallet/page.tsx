@@ -1,7 +1,7 @@
 import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { cookies } from 'next/headers';
-import { calculateRankTrends } from '@/lib/rankTrends';
+import { calculateRankTrends, type RankTrendItem } from '@/lib/rankTrends';
 import { redirect } from 'next/navigation';
 import { BIBLE_CHARACTERS } from '@/data/bible-characters';
 import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
@@ -23,6 +23,8 @@ export default async function WalletPage(props: {
   const monthYear = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
 
   const cutoffStr = getCairoChallengeCutoffDate(20);
+  // Flip to false when ready to reveal member ranks again
+  const HIDE_MEMBER_RANK = true;
 
   // Run independent database queries in parallel for fast page loads
   const [
@@ -65,9 +67,11 @@ export default async function WalletPage(props: {
       .limit(1)
       .maybeSingle()
       .then(r => r, () => ({ data: null })),
-    adminClient
-      .from('transactions')
-      .select('user_id, points_added, created_at'),
+    HIDE_MEMBER_RANK
+      ? Promise.resolve({ data: [] as { user_id: string; points_added: number; created_at: string }[] })
+      : adminClient
+          .from('transactions')
+          .select('user_id, points_added, created_at'),
     supabase
       .from('profiles')
       .select('*')
@@ -141,27 +145,31 @@ export default async function WalletPage(props: {
     ? BIBLE_CHARACTERS.find(c => c.id === todayChallenge.character_id) ?? null
     : null;
 
-  // Calculate Rank
-  const allTxs = allTxsRes.data || [];
-  const userTotals: Record<string, number> = {};
-  allTxs.forEach(tx => {
-    userTotals[tx.user_id] = (userTotals[tx.user_id] || 0) + tx.points_added;
-  });
-  userTotals[userId] = totalCoins;
-  const uniqueScores = Array.from(new Set(Object.values(userTotals))).sort((a, b) => b - a);
-  const myRank = uniqueScores.indexOf(totalCoins) + 1;
-
-  // Rank trend
-  const settledCookieRaw = cookieStore.get('ur_arrows_settled_at')?.value;
-  const cookieSettledAt = settledCookieRaw ? parseInt(settledCookieRaw, 10) : null;
-  const allUserIds = Array.from(new Set([...Object.keys(userTotals), userId]));
-  const rankTrendsResult = calculateRankTrends(allUserIds, allTxs, cookieSettledAt);
-  const myTrend = rankTrendsResult.userTrends.get(userId);
-
+  // Calculate Rank (skipped when hidden for end-of-semester suspense)
+  let myRank = 0;
+  let myTrend: RankTrendItem | undefined = undefined;
   let rankStrokeColor = 'var(--secondary)';
-  if (myRank === 1) rankStrokeColor = '#1e3a8a';
-  else if (myRank === 2) rankStrokeColor = 'var(--primary)';
-  else if (myRank > 3) rankStrokeColor = '#c84b31';
+
+  if (!HIDE_MEMBER_RANK) {
+    const allTxs = allTxsRes.data || [];
+    const userTotals: Record<string, number> = {};
+    allTxs.forEach(tx => {
+      userTotals[tx.user_id] = (userTotals[tx.user_id] || 0) + tx.points_added;
+    });
+    userTotals[userId] = totalCoins;
+    const uniqueScores = Array.from(new Set(Object.values(userTotals))).sort((a, b) => b - a);
+    myRank = uniqueScores.indexOf(totalCoins) + 1;
+
+    const settledCookieRaw = cookieStore.get('ur_arrows_settled_at')?.value;
+    const cookieSettledAt = settledCookieRaw ? parseInt(settledCookieRaw, 10) : null;
+    const allUserIds = Array.from(new Set([...Object.keys(userTotals), userId]));
+    const rankTrendsResult = calculateRankTrends(allUserIds, allTxs, cookieSettledAt);
+    myTrend = rankTrendsResult.userTrends.get(userId);
+
+    if (myRank === 1) rankStrokeColor = '#1e3a8a';
+    else if (myRank === 2) rankStrokeColor = 'var(--primary)';
+    else if (myRank > 3) rankStrokeColor = '#c84b31';
+  }
 
   const profile = profileRes.data;
   const fullName = profile?.full_name || authData.user.user_metadata?.full_name || '-';
@@ -226,6 +234,7 @@ export default async function WalletPage(props: {
         fullName={fullName}
         profile={profile}
         totalCoins={totalCoins}
+        hideRank={HIDE_MEMBER_RANK}
         myRank={myRank}
         rankStrokeColor={rankStrokeColor}
         myTrend={myTrend}
