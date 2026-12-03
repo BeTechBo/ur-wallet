@@ -3,11 +3,12 @@
 import { useState, useTransition } from 'react'
 import {
   Gift, Users, Shuffle, Mail, Send, Eye, EyeOff,
-  CheckCircle2, AlertTriangle, Plus, X, RotateCcw, Sparkles
+  CheckCircle2, AlertTriangle, Plus, X, RotateCcw, Sparkles, UserCheck
 } from 'lucide-react'
 import {
   loadDefaultSecretSantaParticipants,
   addSecretSantaParticipant,
+  addSecretSantaGuest,
   removeSecretSantaParticipant,
   generateSecretSantaMatches,
   resetSecretSantaMatches,
@@ -15,7 +16,15 @@ import {
   sendSecretSantaEmails,
 } from '@/app/actions'
 
-type MemberInfo = {
+type ParticipantInfo = {
+  id: string
+  userId: string | null
+  full_name: string
+  email: string
+  isGuest: boolean
+}
+
+type MemberOption = {
   id: string
   full_name: string
   email: string
@@ -23,20 +32,19 @@ type MemberInfo = {
 
 type AssignmentInfo = {
   id: string
-  giver_id: string
   giver_name: string
-  receiver_id: string
   receiver_name: string
+  isGuestGiver: boolean
+  isGuestReceiver: boolean
   revealed_at: string | null
   email_sent_at: string | null
 }
 
 type SecretSantaAdminProps = {
   tableReady: boolean
-  participants: MemberInfo[]
-  availableMembers: MemberInfo[]
+  participants: ParticipantInfo[]
+  availableMembers: MemberOption[]
   assignments: AssignmentInfo[]
-  missingDefaultNames: string[]
   emailPreviewHtml: string
 }
 
@@ -45,21 +53,29 @@ export default function SecretSantaAdmin({
   participants,
   availableMembers,
   assignments,
-  missingDefaultNames,
   emailPreviewHtml,
 }: SecretSantaAdminProps) {
   const [isPending, startTransition] = useTransition()
   const [selectedUserId, setSelectedUserId] = useState('')
+  const [guestNameInput, setGuestNameInput] = useState('')
   const [showEmailPreview, setShowEmailPreview] = useState(true)
   const [showPairings, setShowPairings] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const hasMatches = assignments.length > 0
-  const revealedCount = assignments.filter(a => Boolean(a.revealed_at)).length
-  const emailsSentCount = assignments.filter(a => Boolean(a.email_sent_at)).length
+  const registeredParticipants = participants.filter(p => !p.isGuest)
+  const offlineParticipants = participants.filter(p => p.isGuest)
+  const registeredAssignments = assignments.filter(a => !a.isGuestGiver)
+  const offlineAssignments = assignments.filter(a => a.isGuestGiver)
+
+  const revealedCount = registeredAssignments.filter(a => Boolean(a.revealed_at)).length
+  const emailsSentCount = registeredAssignments.filter(a => Boolean(a.email_sent_at)).length
   const emailsAlreadySent = emailsSentCount > 0
 
-  const runAction = (fn: () => Promise<{ success?: boolean; count?: number; to?: string; error?: string }>, successText: (res: any) => string) => {
+  const runAction = (
+    fn: () => Promise<{ success?: boolean; count?: number; to?: string; error?: string }>,
+    successText: (res: any) => string
+  ) => {
     setStatusMsg(null)
     startTransition(async () => {
       const res = await fn()
@@ -81,7 +97,7 @@ export default function SecretSantaAdmin({
             <h2 className="font-bold text-lg text-foreground">Secret Santa Exchange</h2>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold mt-1">
               <span className="text-[#324b4c] bg-[#324b4c]/10 px-2.5 py-0.5 rounded-full">
-                {participants.length} registered players
+                {participants.length} total players ({registeredParticipants.length} website, {offlineParticipants.length} offline)
               </span>
               {hasMatches ? (
                 <>
@@ -89,7 +105,7 @@ export default function SecretSantaAdmin({
                     {assignments.length} cycle pairs ready
                   </span>
                   <span className="text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-                    Revealed: {revealedCount} / {assignments.length}
+                    Web Revealed: {revealedCount} / {registeredAssignments.length}
                   </span>
                 </>
               ) : (
@@ -118,19 +134,30 @@ export default function SecretSantaAdmin({
           <div>
             <p className="font-bold">Database setup needed</p>
             <p className="text-xs mt-1 text-amber-800">
-              Run <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa.sql</code> in your Supabase SQL Editor first to create the Secret Santa tables and auto-load the 29 registered participants.
+              Run <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa.sql</code> in your Supabase SQL Editor first to create the Secret Santa tables and pre-load all 30 players (29 members + Mariam Mofeed).
             </p>
           </div>
         </div>
       )}
 
-      {/* Missing member note */}
-      {missingDefaultNames.length > 0 && (
-        <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-3 text-xs text-amber-900">
-          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold">Unregistered member from your 30-person list:</span>{' '}
-            {missingDefaultNames.join(', ')}. Register her in the Register Member section above first, then add her below before drawing matches.
+      {/* Offline Player Assignment Callout (so Admin can tell Mariam Mofeed manually without emailing her) */}
+      {hasMatches && offlineAssignments.length > 0 && (
+        <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#b83227]/30 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#b83227]">
+            <UserCheck className="w-4 h-4" />
+            <span>Offline Player Assignment (Tell Directly, No Email Sent)</span>
+          </div>
+          <div className="space-y-1.5">
+            {offlineAssignments.map(a => (
+              <div key={a.id} className="text-sm font-semibold text-foreground bg-white/80 rounded-xl px-3.5 py-2 border border-[#b83227]/15 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <span className="font-bold">{a.giver_name}</span> should gift <span className="text-[#b83227] font-black">{a.receiver_name}</span>
+                </span>
+                <span className="text-[11px] font-bold text-foreground/60 bg-gray-100 px-2.5 py-0.5 rounded-full">
+                  No website account / no email
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -172,49 +199,81 @@ export default function SecretSantaAdmin({
                   onClick={() =>
                     runAction(
                       loadDefaultSecretSantaParticipants,
-                      (r) => `Loaded ${r.count} registered Secret Santa participants!`
+                      (r) => `Loaded ${r.count} Secret Santa players (29 members + Mariam Mofeed)!`
                     )
                   }
                   className="px-3 py-1.5 rounded-lg bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  Load Default List
+                  Load Default 30
                 </button>
               )}
             </div>
 
-            {/* Add Member */}
-            {tableReady && !hasMatches && availableMembers.length > 0 && (
-              <div className="flex gap-2">
-                <select
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  className="flex-1 px-3 py-2 border border-secondary/30 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-secondary/20"
-                >
-                  <option value="">Add a registered member...</option>
-                  {availableMembers.map(m => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.email})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={isPending || !selectedUserId}
-                  onClick={() => {
-                    const id = selectedUserId
-                    runAction(
-                      () => addSecretSantaParticipant(id),
-                      () => {
-                        setSelectedUserId('')
-                        return 'Member added to Secret Santa!'
-                      }
-                    )
-                  }}
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add
-                </button>
+            {/* Add Registered Member or Offline Guest */}
+            {tableReady && !hasMatches && (
+              <div className="space-y-2">
+                {availableMembers.length > 0 && (
+                  <div className="flex gap-2">
+                    <select
+                      value={selectedUserId}
+                      onChange={(e) => setSelectedUserId(e.target.value)}
+                      className="flex-1 px-3 py-2 border border-secondary/30 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-secondary/20"
+                    >
+                      <option value="">Add a registered member...</option>
+                      {availableMembers.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name} ({m.email})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isPending || !selectedUserId}
+                      onClick={() => {
+                        const id = selectedUserId
+                        runAction(
+                          () => addSecretSantaParticipant(id),
+                          () => {
+                            setSelectedUserId('')
+                            return 'Member added to Secret Santa!'
+                          }
+                        )
+                      }}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={guestNameInput}
+                    onChange={(e) => setGuestNameInput(e.target.value)}
+                    placeholder="Add offline guest name (no website account)..."
+                    className="flex-1 px-3 py-2 border border-secondary/30 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-secondary/20"
+                  />
+                  <button
+                    type="button"
+                    disabled={isPending || !guestNameInput.trim()}
+                    onClick={() => {
+                      const name = guestNameInput
+                      runAction(
+                        () => addSecretSantaGuest(name),
+                        () => {
+                          setGuestNameInput('')
+                          return 'Offline guest added to Secret Santa!'
+                        }
+                      )
+                    }}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-secondary text-secondary text-xs font-bold hover:bg-secondary hover:text-white transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Guest
+                  </button>
+                </div>
               </div>
             )}
 
@@ -224,9 +283,18 @@ export default function SecretSantaAdmin({
                 {participants.map(p => (
                   <span
                     key={p.id}
-                    className="inline-flex items-center gap-1.5 bg-white border border-secondary/25 px-2.5 py-1 rounded-full text-xs font-medium text-foreground shadow-2xs"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shadow-2xs border ${
+                      p.isGuest
+                        ? 'bg-[#FEF2F2] border-[#b83227]/30 text-[#b83227]'
+                        : 'bg-white border-secondary/25 text-foreground'
+                    }`}
                   >
                     <span>{p.full_name}</span>
+                    {p.isGuest && (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-[#b83227]/15 px-1.5 py-0.2 rounded">
+                        Offline
+                      </span>
+                    )}
                     {!hasMatches && (
                       <button
                         type="button"
@@ -259,7 +327,7 @@ export default function SecretSantaAdmin({
             </div>
 
             <p className="text-xs text-foreground/70 leading-relaxed">
-              Matches are generated as a single randomized ring so nobody draws themselves and X giving to Y never means Y gives to X.
+              Matches are generated as a single randomized ring across all {participants.length} players so nobody draws themselves and X giving to Y never means Y gives to X.
             </p>
 
             <div className="flex flex-wrap gap-3">
@@ -298,7 +366,7 @@ export default function SecretSantaAdmin({
 
             {emailsAlreadySent && (
               <p className="text-[11px] font-semibold text-amber-700">
-                Emails have already been sent ({emailsSentCount} participants). Reset matches first if you ever need to restart.
+                Emails have already been sent to {emailsSentCount} website participants. Reset matches first if you ever need to restart.
               </p>
             )}
 
@@ -323,17 +391,19 @@ export default function SecretSantaAdmin({
 
               <button
                 type="button"
-                disabled={isPending || !hasMatches}
+                disabled={isPending || !hasMatches || registeredAssignments.length === 0}
                 onClick={() =>
                   runAction(
                     sendSecretSantaEmails,
-                    (r) => `Reveal email sent via BCC to ${r.count} Secret Santa participants!`
+                    (r) => `Reveal email sent via BCC to ${r.count} website participants! (Offline guests excluded)`
                   )
                 }
                 className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#b83227] text-white text-xs font-bold hover:bg-[#9c281f] transition-colors disabled:opacity-40 cursor-pointer shadow-xs"
               >
                 <Send className="w-4 h-4" />
-                {emailsAlreadySent ? 'Resend to Participants' : `Send to ${participants.length} Participants`}
+                {emailsAlreadySent
+                  ? 'Resend to Website Players'
+                  : `Send to ${registeredAssignments.length || registeredParticipants.length} Registered`}
               </button>
             </div>
 
@@ -346,7 +416,7 @@ export default function SecretSantaAdmin({
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground/60 hover:text-foreground cursor-pointer"
                 >
                   {showPairings ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  {showPairings ? 'Hide Pairings (Protect Spoils)' : 'Peek at Pairings (Spoilers!)'}
+                  {showPairings ? 'Hide All Pairings (Protect Spoils)' : 'Peek at All Pairings (Spoilers!)'}
                 </button>
 
                 {showPairings && (
@@ -359,12 +429,14 @@ export default function SecretSantaAdmin({
                         </div>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            a.revealed_at
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-gray-100 text-gray-500'
+                            a.isGuestGiver
+                              ? 'bg-amber-50 text-amber-700'
+                              : a.revealed_at
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-gray-100 text-gray-500'
                           }`}
                         >
-                          {a.revealed_at ? 'Revealed' : 'Unopened'}
+                          {a.isGuestGiver ? 'Offline (Manual)' : a.revealed_at ? 'Revealed' : 'Unopened'}
                         </span>
                       </div>
                     ))}
@@ -384,7 +456,7 @@ export default function SecretSantaAdmin({
                 <h3 className="text-sm font-bold text-foreground">Email Sample Preview</h3>
               </div>
               <span className="text-[11px] font-semibold text-foreground/50">
-                Exact email sent to the {participants.length} players
+                Sent to the {registeredParticipants.length} website players (excludes offline guests)
               </span>
             </div>
             <div className="rounded-xl overflow-hidden border border-secondary/20 bg-[#FCF8F2] flex-1 min-h-[520px]">

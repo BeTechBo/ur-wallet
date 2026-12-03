@@ -1,19 +1,29 @@
--- Secret Santa Game Tables
+-- Secret Santa Game Tables (Supports registered members + offline guest players like Mariam Mofeed)
 -- Run this in Supabase SQL Editor before using Secret Santa in Admin
 
-create table if not exists public.secret_santa_participants (
-  user_id uuid primary key references public.profiles(id) on delete cascade,
-  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+drop table if exists public.secret_santa_assignments;
+drop table if exists public.secret_santa_participants;
+
+create table public.secret_santa_participants (
+  id uuid default uuid_generate_v4() primary key,
+  user_id uuid unique references public.profiles(id) on delete cascade,
+  guest_name text unique,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null,
+  check (
+    (user_id is not null and guest_name is null) or
+    (user_id is null and guest_name is not null)
+  )
 );
 
-create table if not exists public.secret_santa_assignments (
+create table public.secret_santa_assignments (
   id uuid default uuid_generate_v4() primary key,
-  giver_id uuid not null unique references public.profiles(id) on delete cascade,
-  receiver_id uuid not null unique references public.profiles(id) on delete cascade,
+  giver_participant_id uuid not null unique references public.secret_santa_participants(id) on delete cascade,
+  receiver_participant_id uuid not null unique references public.secret_santa_participants(id) on delete cascade,
+  giver_user_id uuid unique references public.profiles(id) on delete cascade,
   revealed_at timestamp with time zone,
   email_sent_at timestamp with time zone,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-  check (giver_id <> receiver_id)
+  check (giver_participant_id <> receiver_participant_id)
 );
 
 -- Enable RLS
@@ -34,12 +44,12 @@ create policy "Admins can manage secret santa participants" on public.secret_san
 -- Assignments Policies (Givers only ever see their own row, never who drew them)
 drop policy if exists "Users can view own secret santa assignment" on public.secret_santa_assignments;
 create policy "Users can view own secret santa assignment" on public.secret_santa_assignments
-  for select using (auth.uid() = giver_id);
+  for select using (auth.uid() = giver_user_id);
 
 drop policy if exists "Users can mark own secret santa revealed" on public.secret_santa_assignments;
 create policy "Users can mark own secret santa revealed" on public.secret_santa_assignments
-  for update using (auth.uid() = giver_id)
-  with check (auth.uid() = giver_id);
+  for update using (auth.uid() = giver_user_id)
+  with check (auth.uid() = giver_user_id);
 
 drop policy if exists "Admins can manage secret santa assignments" on public.secret_santa_assignments;
 create policy "Admins can manage secret santa assignments" on public.secret_santa_assignments
@@ -47,8 +57,7 @@ create policy "Admins can manage secret santa assignments" on public.secret_sant
     auth.uid() in (select id from public.profiles where role = 'admin')
   );
 
--- Pre-seed the 29 registered participants from the requested 30-person list
--- Note: "Mariam Mofeed" was not found in public.profiles yet; add her from Admin once registered.
+-- Pre-seed the 29 registered participants
 insert into public.secret_santa_participants (user_id)
 select id from public.profiles
 where id in (
@@ -83,3 +92,8 @@ where id in (
   'af67e5c3-1683-4104-9fea-dfcb2da638e0'  -- Pavli Remon
 )
 on conflict (user_id) do nothing;
+
+-- Pre-seed offline participant (not on the website, no email sent)
+insert into public.secret_santa_participants (guest_name)
+values ('Mariam Mofeed')
+on conflict (guest_name) do nothing;

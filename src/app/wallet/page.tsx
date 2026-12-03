@@ -111,14 +111,14 @@ export default async function WalletPage(props: {
       .then(r => r, () => ({ data: [] as any[] })),
     adminClient
       .from('secret_santa_participants')
-      .select('user_id')
+      .select('id, user_id')
       .eq('user_id', userId)
       .maybeSingle()
       .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
     adminClient
       .from('secret_santa_assignments')
-      .select('receiver_id, revealed_at')
-      .eq('giver_id', userId)
+      .select('receiver_participant_id, revealed_at')
+      .eq('giver_user_id', userId)
       .maybeSingle()
       .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
     cookies(),
@@ -242,19 +242,29 @@ export default async function WalletPage(props: {
     opened_at: g.opened_at,
   }));
 
-  // Secret Santa status (strictly for the signed-in user only)
+  // Secret Santa status (strictly for the signed-in user only; supports guest match names like Mariam Mofeed)
   const isSantaParticipant = santaPartRes.error
     ? DEFAULT_SECRET_SANTA_USERS.some(u => u.id === userId)
     : Boolean(santaPartRes.data);
   let santaMatchName: string | null = null;
-  const santaAssignment = santaAssignRes.data as { receiver_id: string; revealed_at: string | null } | null;
-  if (santaAssignment?.receiver_id) {
-    const { data: matchProfile } = await adminClient
-      .from('profiles')
-      .select('full_name, email')
-      .eq('id', santaAssignment.receiver_id)
+  const santaAssignment = santaAssignRes.data as { receiver_participant_id: string; revealed_at: string | null } | null;
+  if (santaAssignment?.receiver_participant_id) {
+    const { data: receiverParticipant } = await adminClient
+      .from('secret_santa_participants')
+      .select('user_id, guest_name')
+      .eq('id', santaAssignment.receiver_participant_id)
       .single();
-    santaMatchName = matchProfile?.full_name || matchProfile?.email || null;
+
+    if (receiverParticipant?.guest_name) {
+      santaMatchName = receiverParticipant.guest_name;
+    } else if (receiverParticipant?.user_id) {
+      const { data: matchProfile } = await adminClient
+        .from('profiles')
+        .select('full_name, email')
+        .eq('id', receiverParticipant.user_id)
+        .single();
+      santaMatchName = matchProfile?.full_name || matchProfile?.email || null;
+    }
   }
 
   return (

@@ -12,7 +12,6 @@ import SecretSantaAdmin from './SecretSantaAdmin';
 import { SubmitButton } from '@/components/SubmitButton';
 import { render } from '@react-email/render';
 import SecretSantaEmail from '@/emails/SecretSantaEmail';
-import { MISSING_SECRET_SANTA_NAMES } from '@/lib/secretSanta';
 import React from 'react';
 
 export default async function AdminDashboard(props: { searchParams?: Promise<{ error?: string }> }) {
@@ -134,19 +133,22 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
   const receivedLeaderboardUsers = (users || []).filter(u => usersWithLeaderboard.has(u.id));
   const pendingLeaderboardUsers = (users || []).filter(u => !usersWithLeaderboard.has(u.id));
 
-  // Secret Santa data
+  // Secret Santa data (supports registered members + offline guest players)
   let santaTableReady = true;
-  let santaParticipantIds: string[] = [];
+  let santaParticipantsRaw: { id: string; user_id: string | null; guest_name: string | null }[] = [];
   let santaAssignmentsRaw: any[] = [];
   try {
     const [partRes, assignRes] = await Promise.all([
-      adminClient.from('secret_santa_participants').select('user_id'),
-      adminClient.from('secret_santa_assignments').select('id, giver_id, receiver_id, revealed_at, email_sent_at').order('created_at', { ascending: true }),
+      adminClient.from('secret_santa_participants').select('id, user_id, guest_name'),
+      adminClient
+        .from('secret_santa_assignments')
+        .select('id, giver_participant_id, receiver_participant_id, giver_user_id, revealed_at, email_sent_at')
+        .order('created_at', { ascending: true }),
     ]);
     if (partRes.error || assignRes.error) {
       santaTableReady = false;
     } else {
-      santaParticipantIds = (partRes.data || []).map((p: any) => p.user_id);
+      santaParticipantsRaw = (partRes.data || []) as any[];
       santaAssignmentsRaw = assignRes.data || [];
     }
   } catch {
@@ -158,32 +160,59 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
     full_name: u.full_name || u.email || 'Member',
     email: u.email || '',
   }]));
-  const santaParticipantSet = new Set(santaParticipantIds);
-  const santaParticipants = santaParticipantIds
-    .map(id => allUserMap.get(id))
+  const registeredSantaUserSet = new Set(
+    santaParticipantsRaw.map(p => p.user_id).filter((id): id is string => Boolean(id))
+  );
+
+  const santaParticipants = santaParticipantsRaw
+    .map(p => {
+      if (p.user_id) {
+        const u = allUserMap.get(p.user_id);
+        if (!u) return null;
+        return {
+          id: p.id,
+          userId: p.user_id,
+          full_name: u.full_name,
+          email: u.email,
+          isGuest: false,
+        };
+      }
+      return {
+        id: p.id,
+        userId: null,
+        full_name: p.guest_name || 'Guest',
+        email: '',
+        isGuest: true,
+      };
+    })
     .filter((u): u is NonNullable<typeof u> => Boolean(u))
     .sort((a, b) => a.full_name.localeCompare(b.full_name));
+
+  const participantById = new Map(santaParticipants.map(p => [p.id, p]));
+
   const santaAvailableMembers = (users || [])
-    .filter(u => !santaParticipantSet.has(u.id))
+    .filter(u => !registeredSantaUserSet.has(u.id))
     .map(u => ({
       id: u.id,
       full_name: u.full_name || u.email || 'Member',
       email: u.email || '',
     }))
     .sort((a, b) => a.full_name.localeCompare(b.full_name));
-  const santaAssignments = santaAssignmentsRaw.map(a => ({
-    id: a.id,
-    giver_id: a.giver_id,
-    giver_name: allUserMap.get(a.giver_id)?.full_name || 'Member',
-    receiver_id: a.receiver_id,
-    receiver_name: allUserMap.get(a.receiver_id)?.full_name || 'Member',
-    revealed_at: a.revealed_at || null,
-    email_sent_at: a.email_sent_at || null,
-  }));
-  const missingDefaultNames = MISSING_SECRET_SANTA_NAMES.filter(name => {
-    const target = name.toLowerCase();
-    return !(users || []).some(u => (u.full_name || '').toLowerCase().includes(target));
+
+  const santaAssignments = santaAssignmentsRaw.map(a => {
+    const giver = participantById.get(a.giver_participant_id);
+    const receiver = participantById.get(a.receiver_participant_id);
+    return {
+      id: a.id,
+      giver_name: giver?.full_name || 'Member',
+      receiver_name: receiver?.full_name || 'Member',
+      isGuestGiver: Boolean(giver?.isGuest),
+      isGuestReceiver: Boolean(receiver?.isGuest),
+      revealed_at: a.revealed_at || null,
+      email_sent_at: a.email_sent_at || null,
+    };
   });
+
   const santaPreviewSiteUrl = process.env.NEXT_PUBLIC_SITE_URL ||
     (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` :
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'));
@@ -755,7 +784,6 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
           participants={santaParticipants}
           availableMembers={santaAvailableMembers}
           assignments={santaAssignments}
-          missingDefaultNames={missingDefaultNames}
           emailPreviewHtml={santaEmailPreviewHtml}
         />
       </div>

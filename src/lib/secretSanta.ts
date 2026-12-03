@@ -32,27 +32,38 @@ export const DEFAULT_SECRET_SANTA_USERS: { id: string; label: string }[] = [
   { id: 'af67e5c3-1683-4104-9fea-dfcb2da638e0', label: 'Pavli Remon' },
 ];
 
-export const MISSING_SECRET_SANTA_NAMES = ['Mariam Mofeed'];
+export const DEFAULT_SECRET_SANTA_GUESTS: string[] = ['Mariam Mofeed'];
+
+export interface SecretSantaNode {
+  participantId: string;
+  userId: string | null;
+}
 
 export interface SecretSantaPair {
-  giver_id: string;
-  receiver_id: string;
+  giver_participant_id: string;
+  receiver_participant_id: string;
+  giver_user_id: string | null;
 }
 
 /**
- * Generates a single cryptographic random cycle across all participants.
+ * Generates a single cryptographic random cycle across all participants (registered + offline guests).
  * Because N >= 3 and every participant forms one closed ring (p[0] -> p[1] -> ... -> p[n-1] -> p[0]):
  * - Nobody gets themselves (X -> X is impossible)
  * - No mutual pairs exist (X -> Y never implies Y -> X)
  * - Every participant gives to exactly 1 person and receives from exactly 1 person
  */
-export function generateSecretSantaPairs(participantIds: string[]): SecretSantaPair[] {
-  const uniqueIds = Array.from(new Set(participantIds.filter(Boolean)));
-  if (uniqueIds.length < 3) {
+export function generateSecretSantaPairs(nodes: SecretSantaNode[]): SecretSantaPair[] {
+  const uniqueMap = new Map<string, SecretSantaNode>();
+  for (const n of nodes) {
+    if (n.participantId) uniqueMap.set(n.participantId, n);
+  }
+  const uniqueNodes = Array.from(uniqueMap.values());
+
+  if (uniqueNodes.length < 3) {
     throw new Error('At least 3 participants are required so that X -> Y never implies Y -> X.');
   }
 
-  const shuffled = [...uniqueIds];
+  const shuffled = [...uniqueNodes];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = randomInt(0, i + 1);
     const tmp = shuffled[i];
@@ -60,22 +71,23 @@ export function generateSecretSantaPairs(participantIds: string[]): SecretSantaP
     shuffled[j] = tmp;
   }
 
-  const pairs: SecretSantaPair[] = shuffled.map((giverId, idx) => ({
-    giver_id: giverId,
-    receiver_id: shuffled[(idx + 1) % shuffled.length],
+  const pairs: SecretSantaPair[] = shuffled.map((giver, idx) => ({
+    giver_participant_id: giver.participantId,
+    receiver_participant_id: shuffled[(idx + 1) % shuffled.length].participantId,
+    giver_user_id: giver.userId,
   }));
 
   // Defensive verification of all Secret Santa invariants
   const pairMap = new Map<string, string>();
   const receivers = new Set<string>();
-  for (const { giver_id, receiver_id } of pairs) {
-    if (giver_id === receiver_id) {
+  for (const { giver_participant_id, receiver_participant_id } of pairs) {
+    if (giver_participant_id === receiver_participant_id) {
       throw new Error('Invalid Secret Santa match: self assignment detected.');
     }
-    pairMap.set(giver_id, receiver_id);
-    receivers.add(receiver_id);
+    pairMap.set(giver_participant_id, receiver_participant_id);
+    receivers.add(receiver_participant_id);
   }
-  if (pairMap.size !== uniqueIds.length || receivers.size !== uniqueIds.length) {
+  if (pairMap.size !== uniqueNodes.length || receivers.size !== uniqueNodes.length) {
     throw new Error('Invalid Secret Santa match: bijection check failed.');
   }
   for (const [giver, receiver] of pairMap.entries()) {

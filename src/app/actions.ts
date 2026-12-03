@@ -16,7 +16,7 @@ import GiftEmail from '@/emails/GiftEmail'
 import ResetPasswordEmail from '@/emails/ResetPasswordEmail'
 import DailyPuzzleEmail from '@/emails/DailyPuzzleEmail'
 import SecretSantaEmail from '@/emails/SecretSantaEmail'
-import { DEFAULT_SECRET_SANTA_USERS, generateSecretSantaPairs } from '@/lib/secretSanta'
+import { DEFAULT_SECRET_SANTA_USERS, DEFAULT_SECRET_SANTA_GUESTS, generateSecretSantaPairs } from '@/lib/secretSanta'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -1187,9 +1187,19 @@ export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: 
 
     if (error) return { error: error.message }
 
+    if (DEFAULT_SECRET_SANTA_GUESTS.length > 0) {
+      const { error: guestErr } = await adminClient
+        .from('secret_santa_participants')
+        .upsert(
+          DEFAULT_SECRET_SANTA_GUESTS.map(name => ({ guest_name: name })),
+          { onConflict: 'guest_name', ignoreDuplicates: true }
+        )
+      if (guestErr) return { error: guestErr.message }
+    }
+
     revalidatePath('/admin')
     revalidatePath('/wallet')
-    return { success: true, count: existingProfiles.length }
+    return { success: true, count: existingProfiles.length + DEFAULT_SECRET_SANTA_GUESTS.length }
   } catch (e: any) {
     return { error: e?.message || 'Failed to load default participants.' }
   }
@@ -1208,7 +1218,7 @@ export async function addSecretSantaParticipant(userId: string): Promise<{ succe
       .limit(1)
 
     if (existingAssignments && existingAssignments.length > 0) {
-      return { error: 'Matches are already generated. Clear/regenerate matches after changing participants.' }
+      return { error: 'Matches are already generated. Reset matches first before changing participants.' }
     }
 
     const { error } = await adminClient
@@ -1225,10 +1235,41 @@ export async function addSecretSantaParticipant(userId: string): Promise<{ succe
   }
 }
 
-export async function removeSecretSantaParticipant(userId: string): Promise<{ success?: boolean; error?: string }> {
+export async function addSecretSantaGuest(guestName: string): Promise<{ success?: boolean; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
-  if (!userId) return { error: 'Missing userId.' }
+  const cleanName = guestName.trim()
+  if (!cleanName) return { error: 'Please enter a guest name.' }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: existingAssignments } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id')
+      .limit(1)
+
+    if (existingAssignments && existingAssignments.length > 0) {
+      return { error: 'Matches are already generated. Reset matches first before changing participants.' }
+    }
+
+    const { error } = await adminClient
+      .from('secret_santa_participants')
+      .upsert({ guest_name: cleanName }, { onConflict: 'guest_name', ignoreDuplicates: true })
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to add offline guest.' }
+  }
+}
+
+export async function removeSecretSantaParticipant(participantId: string): Promise<{ success?: boolean; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  if (!participantId) return { error: 'Missing participant ID.' }
 
   try {
     const adminClient = createAdminClient()
@@ -1244,7 +1285,7 @@ export async function removeSecretSantaParticipant(userId: string): Promise<{ su
     const { error } = await adminClient
       .from('secret_santa_participants')
       .delete()
-      .eq('user_id', userId)
+      .eq('id', participantId)
 
     if (error) return { error: error.message }
 
@@ -1285,16 +1326,22 @@ export async function generateSecretSantaMatches(): Promise<{ success?: boolean;
     const adminClient = createAdminClient()
     const { data: participants, error: pErr } = await adminClient
       .from('secret_santa_participants')
-      .select('user_id')
+      .select('id, user_id')
 
     if (pErr) return { error: pErr.message }
 
-    const participantIds = (participants || []).map((p: any) => p.user_id).filter(Boolean)
-    if (participantIds.length < 3) {
+    const nodes = (participants || [])
+      .filter((p: any) => Boolean(p.id))
+      .map((p: any) => ({
+        participantId: p.id as string,
+        userId: (p.user_id as string) || null,
+      }))
+
+    if (nodes.length < 3) {
       return { error: 'Need at least 3 participants to generate valid Secret Santa pairs.' }
     }
 
-    const pairs = generateSecretSantaPairs(participantIds)
+    const pairs = generateSecretSantaPairs(nodes)
 
     // Clear previous assignments before inserting the fresh cycle
     const { error: delErr } = await adminClient
@@ -1352,18 +1399,25 @@ export async function sendSecretSantaEmails(): Promise<{ success?: boolean; coun
     const adminClient = createAdminClient()
     const { data: assignments, error: aErr } = await adminClient
       .from('secret_santa_assignments')
-      .select('id, giver_id')
+      .select('id, giver_user_id')
 
     if (aErr) return { error: aErr.message }
     if (!assignments || assignments.length === 0) {
       return { error: 'Generate Secret Santa matches first before sending emails.' }
     }
 
-    const giverIds = assignments.map((a: any) => a.giver_id)
+    // Only email registered website participants (skip offline guests like Mariam Mofeed)
+    const registeredAssignments = assignments.filter((a: any) => Boolean(a.giver_user_id))
+    const giverUserIds = registeredAssignments.map((a: any) => a.giver_user_id as string)
+
+    if (giverUserIds.length === 0) {
+      return { error: 'No registered participants with email accounts found.' }
+    }
+
     const { data: profiles, error: pErr } = await adminClient
       .from('profiles')
       .select('id, email')
-      .in('id', giverIds)
+      .in('id', giverUserIds)
 
     if (pErr) return { error: pErr.message }
 
@@ -1393,7 +1447,7 @@ export async function sendSecretSantaEmails(): Promise<{ success?: boolean; coun
     await adminClient
       .from('secret_santa_assignments')
       .update({ email_sent_at: new Date().toISOString() })
-      .in('id', assignments.map((a: any) => a.id))
+      .in('id', registeredAssignments.map((a: any) => a.id))
 
     revalidatePath('/admin')
     return { success: true, count: emails.length }
@@ -1413,7 +1467,7 @@ export async function revealMySecretSanta(): Promise<{ success?: boolean; error?
     const { data: existing } = await adminClient
       .from('secret_santa_assignments')
       .select('id, revealed_at')
-      .eq('giver_id', authData.user.id)
+      .eq('giver_user_id', authData.user.id)
       .maybeSingle()
 
     if (!existing) return { error: 'You are not assigned a Secret Santa match.' }
