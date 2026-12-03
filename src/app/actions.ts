@@ -15,6 +15,8 @@ import LeaderboardEmail from '@/emails/LeaderboardEmail'
 import GiftEmail from '@/emails/GiftEmail'
 import ResetPasswordEmail from '@/emails/ResetPasswordEmail'
 import DailyPuzzleEmail from '@/emails/DailyPuzzleEmail'
+import SecretSantaEmail from '@/emails/SecretSantaEmail'
+import { DEFAULT_SECRET_SANTA_USERS, generateSecretSantaPairs } from '@/lib/secretSanta'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -74,12 +76,15 @@ async function sendBccBroadcast({
 export async function login(formData: FormData) {
   const email = formData.get('email') as string
   const password = formData.get('password') as string
+  const rawNext = (formData.get('next') as string) || ''
+  const safeNext = rawNext.startsWith('/wallet') && !rawNext.includes('//') ? rawNext : ''
   const supabase = await createClient()
 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) {
     console.error(error.message)
-    redirect(`/?error=${encodeURIComponent(error.message)}`)
+    const nextParam = safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''
+    redirect(`/?error=${encodeURIComponent(error.message)}${nextParam}`)
   }
 
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', data.user.id).single()
@@ -87,7 +92,7 @@ export async function login(formData: FormData) {
   if (profile?.role === 'admin') {
      redirect('/admin')
   } else {
-     redirect('/wallet')
+     redirect(safeNext || '/wallet')
   }
 }
 
@@ -1130,5 +1135,299 @@ export async function runDailyPuzzleCron(): Promise<{
   } catch (e: any) {
     console.error('Daily puzzle cron failed:', e)
     return { success: false, error: e?.message || 'Daily puzzle cron failed.' }
+  }
+}
+
+// ==========================================
+// SECRET SANTA ACTIONS
+// ==========================================
+
+async function verifyNotMemberUser(): Promise<string | null> {
+  try {
+    const supabase = await createClient()
+    const { data: authData } = await supabase.auth.getUser()
+    if (!authData.user) return null
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', authData.user.id)
+      .single()
+    if (profile?.role !== 'admin') {
+      return 'Unauthorized: admin access required.'
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: boolean; count?: number; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+
+  try {
+    const adminClient = createAdminClient()
+    const ids = DEFAULT_SECRET_SANTA_USERS.map(u => u.id)
+    const { data: existingProfiles, error: profErr } = await adminClient
+      .from('profiles')
+      .select('id')
+      .in('id', ids)
+
+    if (profErr) return { error: profErr.message }
+    if (!existingProfiles || existingProfiles.length === 0) {
+      return { error: 'No matching participant profiles found.' }
+    }
+
+    const { error } = await adminClient
+      .from('secret_santa_participants')
+      .upsert(
+        existingProfiles.map(p => ({ user_id: p.id })),
+        { onConflict: 'user_id', ignoreDuplicates: true }
+      )
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true, count: existingProfiles.length }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to load default participants.' }
+  }
+}
+
+export async function addSecretSantaParticipant(userId: string): Promise<{ success?: boolean; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  if (!userId) return { error: 'Please choose a member to add.' }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: existingAssignments } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id')
+      .limit(1)
+
+    if (existingAssignments && existingAssignments.length > 0) {
+      return { error: 'Matches are already generated. Clear/regenerate matches after changing participants.' }
+    }
+
+    const { error } = await adminClient
+      .from('secret_santa_participants')
+      .upsert({ user_id: userId }, { onConflict: 'user_id', ignoreDuplicates: true })
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to add participant.' }
+  }
+}
+
+export async function removeSecretSantaParticipant(userId: string): Promise<{ success?: boolean; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  if (!userId) return { error: 'Missing userId.' }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: existingAssignments } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id')
+      .limit(1)
+
+    if (existingAssignments && existingAssignments.length > 0) {
+      return { error: 'Reset existing matches first before removing a participant.' }
+    }
+
+    const { error } = await adminClient
+      .from('secret_santa_participants')
+      .delete()
+      .eq('user_id', userId)
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to remove participant.' }
+  }
+}
+
+export async function resetSecretSantaMatches(): Promise<{ success?: boolean; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+
+  try {
+    const adminClient = createAdminClient()
+    const { error } = await adminClient
+      .from('secret_santa_assignments')
+      .delete()
+      .neq('id', '00000000-0000-0000-0000-000000000000')
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to reset matches.' }
+  }
+}
+
+export async function generateSecretSantaMatches(): Promise<{ success?: boolean; count?: number; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: participants, error: pErr } = await adminClient
+      .from('secret_santa_participants')
+      .select('user_id')
+
+    if (pErr) return { error: pErr.message }
+
+    const participantIds = (participants || []).map((p: any) => p.user_id).filter(Boolean)
+    if (participantIds.length < 3) {
+      return { error: 'Need at least 3 participants to generate valid Secret Santa pairs.' }
+    }
+
+    const pairs = generateSecretSantaPairs(participantIds)
+
+    // Clear previous assignments before inserting the fresh cycle
+    const { error: delErr } = await adminClient
+      .from('secret_santa_assignments')
+      .delete()
+      .neq('id', '00000000-0000-0000-0000-000000000000')
+
+    if (delErr) return { error: delErr.message }
+
+    const { error: insErr } = await adminClient
+      .from('secret_santa_assignments')
+      .insert(pairs)
+
+    if (insErr) return { error: insErr.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true, count: pairs.length }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to generate Secret Santa matches.' }
+  }
+}
+
+export async function sendSecretSantaSampleEmail(): Promise<{ success?: boolean; to?: string; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+
+  try {
+    const recipient = process.env.GMAIL_USER
+    if (!recipient) return { error: 'GMAIL_USER environment variable is not configured.' }
+
+    const htmlStr = await render(
+      SecretSantaEmail({ revealUrl: `${siteUrl}/wallet?tab=santa` }) as React.ReactElement
+    )
+
+    await transporter.sendMail({
+      from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
+      to: recipient,
+      subject: '[SAMPLE] 🎄 Secret Santa Is Live! Reveal Your Match',
+      html: htmlStr,
+    })
+
+    return { success: true, to: recipient }
+  } catch (e: any) {
+    console.error('Failed to send Secret Santa sample email:', e)
+    return { error: e?.message || 'Failed to send sample email.' }
+  }
+}
+
+export async function sendSecretSantaEmails(): Promise<{ success?: boolean; count?: number; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: assignments, error: aErr } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id, giver_id')
+
+    if (aErr) return { error: aErr.message }
+    if (!assignments || assignments.length === 0) {
+      return { error: 'Generate Secret Santa matches first before sending emails.' }
+    }
+
+    const giverIds = assignments.map((a: any) => a.giver_id)
+    const { data: profiles, error: pErr } = await adminClient
+      .from('profiles')
+      .select('id, email')
+      .in('id', giverIds)
+
+    if (pErr) return { error: pErr.message }
+
+    const emails = Array.from(
+      new Set(
+        (profiles || [])
+          .map((p: any) => (p.email || '').trim())
+          .filter((e: string) => e.includes('@'))
+      )
+    )
+
+    if (emails.length === 0) {
+      return { error: 'No valid emails found for Secret Santa participants.' }
+    }
+
+    const htmlStr = await render(
+      SecretSantaEmail({ revealUrl: `${siteUrl}/wallet?tab=santa` }) as React.ReactElement
+    )
+
+    await sendBccBroadcast({
+      emails,
+      subject: '🎄 Secret Santa Is Live! Reveal Your Match',
+      html: htmlStr,
+      context: 'Secret Santa',
+    })
+
+    await adminClient
+      .from('secret_santa_assignments')
+      .update({ email_sent_at: new Date().toISOString() })
+      .in('id', assignments.map((a: any) => a.id))
+
+    revalidatePath('/admin')
+    return { success: true, count: emails.length }
+  } catch (e: any) {
+    console.error('Failed to send Secret Santa emails:', e)
+    return { error: e?.message || 'Failed to send Secret Santa emails.' }
+  }
+}
+
+export async function revealMySecretSanta(): Promise<{ success?: boolean; error?: string }> {
+  try {
+    const supabase = await createClient()
+    const { data: authData } = await supabase.auth.getUser()
+    if (!authData.user) return { error: 'Not signed in.' }
+
+    const adminClient = createAdminClient()
+    const { data: existing } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id, revealed_at')
+      .eq('giver_id', authData.user.id)
+      .maybeSingle()
+
+    if (!existing) return { error: 'You are not assigned a Secret Santa match.' }
+
+    if (!existing.revealed_at) {
+      await adminClient
+        .from('secret_santa_assignments')
+        .update({ revealed_at: new Date().toISOString() })
+        .eq('id', existing.id)
+    }
+
+    revalidatePath('/admin')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to mark reveal.' }
   }
 }

@@ -5,19 +5,23 @@ import { calculateRankTrends, type RankTrendItem } from '@/lib/rankTrends';
 import { redirect } from 'next/navigation';
 import { BIBLE_CHARACTERS } from '@/data/bible-characters';
 import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
+import { DEFAULT_SECRET_SANTA_USERS } from '@/lib/secretSanta';
 import WalletTabs from './WalletTabs';
 
 export default async function WalletPage(props: {
   searchParams?: Promise<{ tab?: string; reset?: string }>;
 }) {
+  const searchParams = await props.searchParams;
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
 
   if (!authData.user) {
+    if (searchParams?.tab) {
+      redirect(`/?next=${encodeURIComponent(`/wallet?tab=${searchParams.tab}`)}`);
+    }
     redirect('/');
   }
 
-  const searchParams = await props.searchParams;
   const userId = authData.user.id;
   const adminClient = createAdminClient();
   const monthYear = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
@@ -39,6 +43,8 @@ export default async function WalletPage(props: {
     membersRes,
     sentRawRes,
     recvRawRes,
+    santaPartRes,
+    santaAssignRes,
     cookieStore,
   ] = await Promise.all([
     supabase
@@ -103,6 +109,18 @@ export default async function WalletPage(props: {
       .eq('recipient_id', userId)
       .order('sent_at', { ascending: false })
       .then(r => r, () => ({ data: [] as any[] })),
+    adminClient
+      .from('secret_santa_participants')
+      .select('user_id')
+      .eq('user_id', userId)
+      .maybeSingle()
+      .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
+    adminClient
+      .from('secret_santa_assignments')
+      .select('receiver_id, revealed_at')
+      .eq('giver_id', userId)
+      .maybeSingle()
+      .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
     cookies(),
   ]);
 
@@ -224,6 +242,21 @@ export default async function WalletPage(props: {
     opened_at: g.opened_at,
   }));
 
+  // Secret Santa status (strictly for the signed-in user only)
+  const isSantaParticipant = santaPartRes.error
+    ? DEFAULT_SECRET_SANTA_USERS.some(u => u.id === userId)
+    : Boolean(santaPartRes.data);
+  let santaMatchName: string | null = null;
+  const santaAssignment = santaAssignRes.data as { receiver_id: string; revealed_at: string | null } | null;
+  if (santaAssignment?.receiver_id) {
+    const { data: matchProfile } = await adminClient
+      .from('profiles')
+      .select('full_name, email')
+      .eq('id', santaAssignment.receiver_id)
+      .single();
+    santaMatchName = matchProfile?.full_name || matchProfile?.email || null;
+  }
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <WalletTabs
@@ -252,6 +285,11 @@ export default async function WalletPage(props: {
         giftableMembers={giftableMembers}
         sentGifts={sentGifts}
         receivedGifts={receivedGifts}
+        secretSanta={{
+          isParticipant: isSantaParticipant,
+          matchName: santaMatchName,
+          initiallyRevealed: Boolean(santaAssignment?.revealed_at),
+        }}
       />
     </div>
   );

@@ -8,7 +8,12 @@ import AwardForm from './AwardForm';
 import AdminSchedule from './AdminSchedule';
 import MemoriesAdmin from './MemoriesAdmin';
 import DailyChallengeAdmin from './DailyChallengeAdmin';
+import SecretSantaAdmin from './SecretSantaAdmin';
 import { SubmitButton } from '@/components/SubmitButton';
+import { render } from '@react-email/render';
+import SecretSantaEmail from '@/emails/SecretSantaEmail';
+import { MISSING_SECRET_SANTA_NAMES } from '@/lib/secretSanta';
+import React from 'react';
 
 export default async function AdminDashboard(props: { searchParams?: Promise<{ error?: string }> }) {
   const adminClient = createAdminClient();
@@ -128,6 +133,63 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
   const usersWithLeaderboard = new Set(leaderboardLogs.map(v => v.user_id));
   const receivedLeaderboardUsers = (users || []).filter(u => usersWithLeaderboard.has(u.id));
   const pendingLeaderboardUsers = (users || []).filter(u => !usersWithLeaderboard.has(u.id));
+
+  // Secret Santa data
+  let santaTableReady = true;
+  let santaParticipantIds: string[] = [];
+  let santaAssignmentsRaw: any[] = [];
+  try {
+    const [partRes, assignRes] = await Promise.all([
+      adminClient.from('secret_santa_participants').select('user_id'),
+      adminClient.from('secret_santa_assignments').select('id, giver_id, receiver_id, revealed_at, email_sent_at').order('created_at', { ascending: true }),
+    ]);
+    if (partRes.error || assignRes.error) {
+      santaTableReady = false;
+    } else {
+      santaParticipantIds = (partRes.data || []).map((p: any) => p.user_id);
+      santaAssignmentsRaw = assignRes.data || [];
+    }
+  } catch {
+    santaTableReady = false;
+  }
+
+  const allUserMap = new Map((users || []).map(u => [u.id, {
+    id: u.id,
+    full_name: u.full_name || u.email || 'Member',
+    email: u.email || '',
+  }]));
+  const santaParticipantSet = new Set(santaParticipantIds);
+  const santaParticipants = santaParticipantIds
+    .map(id => allUserMap.get(id))
+    .filter((u): u is NonNullable<typeof u> => Boolean(u))
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  const santaAvailableMembers = (users || [])
+    .filter(u => !santaParticipantSet.has(u.id))
+    .map(u => ({
+      id: u.id,
+      full_name: u.full_name || u.email || 'Member',
+      email: u.email || '',
+    }))
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  const santaAssignments = santaAssignmentsRaw.map(a => ({
+    id: a.id,
+    giver_id: a.giver_id,
+    giver_name: allUserMap.get(a.giver_id)?.full_name || 'Member',
+    receiver_id: a.receiver_id,
+    receiver_name: allUserMap.get(a.receiver_id)?.full_name || 'Member',
+    revealed_at: a.revealed_at || null,
+    email_sent_at: a.email_sent_at || null,
+  }));
+  const missingDefaultNames = MISSING_SECRET_SANTA_NAMES.filter(name => {
+    const target = name.toLowerCase();
+    return !(users || []).some(u => (u.full_name || '').toLowerCase().includes(target));
+  });
+  const santaPreviewSiteUrl = process.env.NEXT_PUBLIC_SITE_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` :
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'));
+  const santaEmailPreviewHtml = await render(
+    SecretSantaEmail({ revealUrl: `${santaPreviewSiteUrl}/wallet?tab=santa` }) as React.ReactElement
+  );
 
   const startOfToday = new Date();
   startOfToday.setUTCHours(0, 0, 0, 0);
@@ -684,6 +746,18 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
       {/* Daily Bible Challenge Management */}
       <div className="mt-8">
         <DailyChallengeAdmin todayChallenge={todayChallenge} usedChallenges={usedChallenges} usedCharacterIds={usedCharacterIds} />
+      </div>
+
+      {/* Secret Santa Exchange Management */}
+      <div className="mt-8">
+        <SecretSantaAdmin
+          tableReady={santaTableReady}
+          participants={santaParticipants}
+          availableMembers={santaAvailableMembers}
+          assignments={santaAssignments}
+          missingDefaultNames={missingDefaultNames}
+          emailPreviewHtml={santaEmailPreviewHtml}
+        />
       </div>
 
     </div>

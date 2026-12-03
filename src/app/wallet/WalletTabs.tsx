@@ -4,7 +4,7 @@ import { useState } from 'react';
 import {
   Trophy, History, BookOpen, Book, Package, Images, Calendar,
   ScrollText, Gift, User, TrendingUp, TrendingDown, Clock,
-  Home, HeartHandshake, Flame, Star, Lightbulb, EyeOff
+  Home, HeartHandshake, Flame, Star, Lightbulb, EyeOff, Snowflake
 } from 'lucide-react';
 import AnimatedWallet from '@/components/AnimatedWallet';
 import URCoin from '@/components/URCoin';
@@ -12,6 +12,7 @@ import ScheduleView from './ScheduleView';
 import MemoriesView from './MemoriesView';
 import DailyChallenge from './DailyChallenge';
 import SendGifts from './SendGifts';
+import SecretSantaView, { type SecretSantaInfo } from './SecretSantaView';
 import { PACKAGES } from '@/lib/packages';
 import type { RankTrendItem } from '@/lib/rankTrends';
 import type { BibleCharacter } from '@/data/bible-characters';
@@ -61,6 +62,7 @@ interface WalletTabsProps {
   giftableMembers: GiftMember[];
   sentGifts: SentGift[];
   receivedGifts: ReceivedGift[];
+  secretSanta: SecretSantaInfo;
 }
 
 const NaqoosIcon = ({ className }: { className?: string }) => (
@@ -84,6 +86,7 @@ const TABS = [
   { id: 'schedule',  label: 'Schedule',           icon: Calendar },
   { id: 'challenge', label: 'Daily Quest',        icon: ScrollText },
   { id: 'gifts',     label: 'Send Gifts',         icon: Gift },
+  { id: 'santa',     label: 'Secret Santa',       icon: Snowflake },
 ];
 
 export default function WalletTabs({
@@ -94,6 +97,7 @@ export default function WalletTabs({
   memoryAlbums, events,
   todayChallenge, challengeCharacter, userSubmission, submissionsCount,
   giftBudgetRemaining, giftBudgetTotal, giftableMembers, sentGifts, receivedGifts,
+  secretSanta,
 }: WalletTabsProps) {
   const validTab = TABS.some(t => t.id === initialTab) ? initialTab! : 'profile';
   const [currentTab, setCurrentTab] = useState(validTab);
@@ -392,6 +396,14 @@ export default function WalletTabs({
           budgetTotal={giftBudgetTotal}
           sentGifts={sentGifts}
           receivedGifts={receivedGifts}
+        />
+      )}
+
+      {currentTab === 'santa' && (
+        <SecretSantaView
+          isParticipant={secretSanta.isParticipant}
+          matchName={secretSanta.matchName}
+          initiallyRevealed={secretSanta.initiallyRevealed}
         />
       )}
     </>

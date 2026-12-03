@@ -13,6 +13,7 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const searchParams = useSearchParams();
   const errorMsg = searchParams.get('error');
+  const nextPath = searchParams.get('next') || '';
 
   return (
     <div className="flex flex-col justify-center py-20 sm:px-6 lg:px-8">
@@ -40,6 +41,7 @@ function LoginForm() {
             </div>
           )}
           <form className="space-y-6" action={login}>
+            {nextPath && <input type="hidden" name="next" value={nextPath} />}
             <div>
               <label
                 htmlFor="email"
