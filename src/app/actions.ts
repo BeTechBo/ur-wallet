@@ -1161,9 +1161,66 @@ async function verifyNotMemberUser(): Promise<string | null> {
   }
 }
 
-export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: boolean; count?: number; error?: string }> {
+export async function createSecretSantaGroup(name: string): Promise<{ success?: boolean; groupId?: string; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  const cleanName = name.trim()
+  if (!cleanName) return { error: 'Please enter a group name.' }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data, error } = await adminClient
+      .from('secret_santa_groups')
+      .insert({ name: cleanName })
+      .select('id')
+      .single()
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    return { success: true, groupId: data.id }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to create Secret Santa group.' }
+  }
+}
+
+export async function deleteSecretSantaGroup(groupId: string): Promise<{ success?: boolean; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
+
+  try {
+    const adminClient = createAdminClient()
+    const { data: sentRows } = await adminClient
+      .from('secret_santa_assignments')
+      .select('id')
+      .eq('group_id', groupId)
+      .not('email_sent_at', 'is', null)
+      .limit(1)
+
+    if (sentRows && sentRows.length > 0) {
+      return { error: 'Cannot delete a group whose emails have already been sent.' }
+    }
+
+    const { error } = await adminClient
+      .from('secret_santa_groups')
+      .delete()
+      .eq('id', groupId)
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/admin')
+    revalidatePath('/wallet')
+    return { success: true }
+  } catch (e: any) {
+    return { error: e?.message || 'Failed to delete Secret Santa group.' }
+  }
+}
+
+export async function loadDefaultSecretSantaParticipants(groupId: string): Promise<{ success?: boolean; count?: number; error?: string }> {
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
 
   try {
     const adminClient = createAdminClient()
@@ -1181,8 +1238,8 @@ export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: 
     const { error } = await adminClient
       .from('secret_santa_participants')
       .upsert(
-        existingProfiles.map(p => ({ user_id: p.id })),
-        { onConflict: 'user_id', ignoreDuplicates: true }
+        existingProfiles.map(p => ({ group_id: groupId, user_id: p.id })),
+        { onConflict: 'group_id,user_id', ignoreDuplicates: true }
       )
 
     if (error) return { error: error.message }
@@ -1191,8 +1248,8 @@ export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: 
       const { error: guestErr } = await adminClient
         .from('secret_santa_participants')
         .upsert(
-          DEFAULT_SECRET_SANTA_GUESTS.map(name => ({ guest_name: name })),
-          { onConflict: 'guest_name', ignoreDuplicates: true }
+          DEFAULT_SECRET_SANTA_GUESTS.map(name => ({ group_id: groupId, guest_name: name })),
+          { onConflict: 'group_id,guest_name', ignoreDuplicates: true }
         )
       if (guestErr) return { error: guestErr.message }
     }
@@ -1205,9 +1262,10 @@ export async function loadDefaultSecretSantaParticipants(): Promise<{ success?: 
   }
 }
 
-export async function addSecretSantaParticipant(userId: string): Promise<{ success?: boolean; error?: string }> {
+export async function addSecretSantaParticipant(userId: string, groupId: string): Promise<{ success?: boolean; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
   if (!userId) return { error: 'Please choose a member to add.' }
 
   try {
@@ -1215,15 +1273,16 @@ export async function addSecretSantaParticipant(userId: string): Promise<{ succe
     const { data: existingAssignments } = await adminClient
       .from('secret_santa_assignments')
       .select('id')
+      .eq('group_id', groupId)
       .limit(1)
 
     if (existingAssignments && existingAssignments.length > 0) {
-      return { error: 'Matches are already generated. Reset matches first before changing participants.' }
+      return { error: 'Matches are already generated for this group. Reset matches first before changing participants.' }
     }
 
     const { error } = await adminClient
       .from('secret_santa_participants')
-      .upsert({ user_id: userId }, { onConflict: 'user_id', ignoreDuplicates: true })
+      .upsert({ group_id: groupId, user_id: userId }, { onConflict: 'group_id,user_id', ignoreDuplicates: true })
 
     if (error) return { error: error.message }
 
@@ -1235,9 +1294,10 @@ export async function addSecretSantaParticipant(userId: string): Promise<{ succe
   }
 }
 
-export async function addSecretSantaGuest(guestName: string): Promise<{ success?: boolean; error?: string }> {
+export async function addSecretSantaGuest(guestName: string, groupId: string): Promise<{ success?: boolean; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
   const cleanName = guestName.trim()
   if (!cleanName) return { error: 'Please enter a guest name.' }
 
@@ -1246,15 +1306,16 @@ export async function addSecretSantaGuest(guestName: string): Promise<{ success?
     const { data: existingAssignments } = await adminClient
       .from('secret_santa_assignments')
       .select('id')
+      .eq('group_id', groupId)
       .limit(1)
 
     if (existingAssignments && existingAssignments.length > 0) {
-      return { error: 'Matches are already generated. Reset matches first before changing participants.' }
+      return { error: 'Matches are already generated for this group. Reset matches first before changing participants.' }
     }
 
     const { error } = await adminClient
       .from('secret_santa_participants')
-      .upsert({ guest_name: cleanName }, { onConflict: 'guest_name', ignoreDuplicates: true })
+      .upsert({ group_id: groupId, guest_name: cleanName }, { onConflict: 'group_id,guest_name', ignoreDuplicates: true })
 
     if (error) return { error: error.message }
 
@@ -1266,26 +1327,28 @@ export async function addSecretSantaGuest(guestName: string): Promise<{ success?
   }
 }
 
-export async function removeSecretSantaParticipant(participantId: string): Promise<{ success?: boolean; error?: string }> {
+export async function removeSecretSantaParticipant(participantId: string, groupId: string): Promise<{ success?: boolean; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
-  if (!participantId) return { error: 'Missing participant ID.' }
+  if (!participantId || !groupId) return { error: 'Missing participant or group ID.' }
 
   try {
     const adminClient = createAdminClient()
     const { data: existingAssignments } = await adminClient
       .from('secret_santa_assignments')
       .select('id')
+      .eq('group_id', groupId)
       .limit(1)
 
     if (existingAssignments && existingAssignments.length > 0) {
-      return { error: 'Reset existing matches first before removing a participant.' }
+      return { error: 'Reset matches in this group first before removing a participant.' }
     }
 
     const { error } = await adminClient
       .from('secret_santa_participants')
       .delete()
       .eq('id', participantId)
+      .eq('group_id', groupId)
 
     if (error) return { error: error.message }
 
@@ -1297,16 +1360,17 @@ export async function removeSecretSantaParticipant(participantId: string): Promi
   }
 }
 
-export async function resetSecretSantaMatches(): Promise<{ success?: boolean; error?: string }> {
+export async function resetSecretSantaMatches(groupId: string): Promise<{ success?: boolean; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
 
   try {
     const adminClient = createAdminClient()
     const { error } = await adminClient
       .from('secret_santa_assignments')
       .delete()
-      .neq('id', '00000000-0000-0000-0000-000000000000')
+      .eq('group_id', groupId)
 
     if (error) return { error: error.message }
 
@@ -1318,15 +1382,17 @@ export async function resetSecretSantaMatches(): Promise<{ success?: boolean; er
   }
 }
 
-export async function generateSecretSantaMatches(): Promise<{ success?: boolean; count?: number; error?: string }> {
+export async function generateSecretSantaMatches(groupId: string): Promise<{ success?: boolean; count?: number; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
 
   try {
     const adminClient = createAdminClient()
     const { data: participants, error: pErr } = await adminClient
       .from('secret_santa_participants')
       .select('id, user_id')
+      .eq('group_id', groupId)
 
     if (pErr) return { error: pErr.message }
 
@@ -1338,16 +1404,19 @@ export async function generateSecretSantaMatches(): Promise<{ success?: boolean;
       }))
 
     if (nodes.length < 3) {
-      return { error: 'Need at least 3 participants to generate valid Secret Santa pairs.' }
+      return { error: 'Need at least 3 participants in this group to generate valid Secret Santa pairs.' }
     }
 
-    const pairs = generateSecretSantaPairs(nodes)
+    const pairs = generateSecretSantaPairs(nodes).map(pair => ({
+      ...pair,
+      group_id: groupId,
+    }))
 
-    // Clear previous assignments before inserting the fresh cycle
+    // Clear previous assignments in this group only before inserting the fresh cycle
     const { error: delErr } = await adminClient
       .from('secret_santa_assignments')
       .delete()
-      .neq('id', '00000000-0000-0000-0000-000000000000')
+      .eq('group_id', groupId)
 
     if (delErr) return { error: delErr.message }
 
@@ -1391,27 +1460,29 @@ export async function sendSecretSantaSampleEmail(): Promise<{ success?: boolean;
   }
 }
 
-export async function sendSecretSantaEmails(): Promise<{ success?: boolean; count?: number; error?: string }> {
+export async function sendSecretSantaEmails(groupId: string): Promise<{ success?: boolean; count?: number; error?: string }> {
   const authErr = await verifyNotMemberUser()
   if (authErr) return { error: authErr }
+  if (!groupId) return { error: 'Missing group ID.' }
 
   try {
     const adminClient = createAdminClient()
     const { data: assignments, error: aErr } = await adminClient
       .from('secret_santa_assignments')
       .select('id, giver_user_id')
+      .eq('group_id', groupId)
 
     if (aErr) return { error: aErr.message }
     if (!assignments || assignments.length === 0) {
-      return { error: 'Generate Secret Santa matches first before sending emails.' }
+      return { error: 'Generate Secret Santa matches for this group first before sending emails.' }
     }
 
-    // Only email registered website participants (skip offline guests like Mariam Mofeed)
+    // Only email registered website participants in this group (skip offline guests)
     const registeredAssignments = assignments.filter((a: any) => Boolean(a.giver_user_id))
     const giverUserIds = registeredAssignments.map((a: any) => a.giver_user_id as string)
 
     if (giverUserIds.length === 0) {
-      return { error: 'No registered participants with email accounts found.' }
+      return { error: 'No registered participants with email accounts found in this group.' }
     }
 
     const { data: profiles, error: pErr } = await adminClient
@@ -1430,7 +1501,7 @@ export async function sendSecretSantaEmails(): Promise<{ success?: boolean; coun
     )
 
     if (emails.length === 0) {
-      return { error: 'No valid emails found for Secret Santa participants.' }
+      return { error: 'No valid emails found for Secret Santa participants in this group.' }
     }
 
     const htmlStr = await render(
@@ -1457,18 +1528,23 @@ export async function sendSecretSantaEmails(): Promise<{ success?: boolean; coun
   }
 }
 
-export async function revealMySecretSanta(): Promise<{ success?: boolean; error?: string }> {
+export async function revealMySecretSanta(assignmentId?: string): Promise<{ success?: boolean; error?: string }> {
   try {
     const supabase = await createClient()
     const { data: authData } = await supabase.auth.getUser()
     if (!authData.user) return { error: 'Not signed in.' }
 
     const adminClient = createAdminClient()
-    const { data: existing } = await adminClient
+    let query = adminClient
       .from('secret_santa_assignments')
       .select('id, revealed_at')
       .eq('giver_user_id', authData.user.id)
-      .maybeSingle()
+
+    if (assignmentId) {
+      query = query.eq('id', assignmentId)
+    }
+
+    const { data: existing } = await query.maybeSingle()
 
     if (!existing) return { error: 'You are not assigned a Secret Santa match.' }
 

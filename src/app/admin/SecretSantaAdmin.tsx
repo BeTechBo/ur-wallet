@@ -3,9 +3,11 @@
 import { useState, useTransition } from 'react'
 import {
   Gift, Users, Shuffle, Mail, Send, Eye, EyeOff,
-  CheckCircle2, AlertTriangle, Plus, X, RotateCcw, Sparkles, UserCheck
+  CheckCircle2, AlertTriangle, Plus, X, RotateCcw, Sparkles, UserCheck, FolderPlus, Trash2
 } from 'lucide-react'
 import {
+  createSecretSantaGroup,
+  deleteSecretSantaGroup,
   loadDefaultSecretSantaParticipants,
   addSecretSantaParticipant,
   addSecretSantaGuest,
@@ -18,6 +20,7 @@ import {
 
 type ParticipantInfo = {
   id: string
+  groupId: string
   userId: string | null
   full_name: string
   email: string
@@ -28,6 +31,7 @@ type MemberOption = {
   id: string
   full_name: string
   email: string
+  existingGroupNames: string[]
 }
 
 type AssignmentInfo = {
@@ -40,27 +44,43 @@ type AssignmentInfo = {
   email_sent_at: string | null
 }
 
+type SecretSantaGroup = {
+  id: string
+  name: string
+  participants: ParticipantInfo[]
+  assignments: AssignmentInfo[]
+}
+
 type SecretSantaAdminProps = {
   tableReady: boolean
-  participants: ParticipantInfo[]
-  availableMembers: MemberOption[]
-  assignments: AssignmentInfo[]
+  groupsReady: boolean
+  groups: SecretSantaGroup[]
+  allMembers: MemberOption[]
   emailPreviewHtml: string
 }
 
 export default function SecretSantaAdmin({
   tableReady,
-  participants,
-  availableMembers,
-  assignments,
+  groupsReady,
+  groups,
+  allMembers,
   emailPreviewHtml,
 }: SecretSantaAdminProps) {
   const [isPending, startTransition] = useTransition()
+  const [activeGroupId, setActiveGroupId] = useState<string>(
+    groups[groups.length - 1]?.id || groups[0]?.id || ''
+  )
+  const [newGroupName, setNewGroupName] = useState('')
+  const [showNewGroupInput, setShowNewGroupInput] = useState(false)
   const [selectedUserId, setSelectedUserId] = useState('')
   const [guestNameInput, setGuestNameInput] = useState('')
   const [showEmailPreview, setShowEmailPreview] = useState(true)
   const [showPairings, setShowPairings] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const currentGroup = groups.find(g => g.id === activeGroupId) || groups[0] || null
+  const participants = currentGroup?.participants || []
+  const assignments = currentGroup?.assignments || []
 
   const hasMatches = assignments.length > 0
   const registeredParticipants = participants.filter(p => !p.isGuest)
@@ -72,8 +92,15 @@ export default function SecretSantaAdmin({
   const emailsSentCount = registeredAssignments.filter(a => Boolean(a.email_sent_at)).length
   const emailsAlreadySent = emailsSentCount > 0
 
+  const currentParticipantUserIds = new Set(
+    participants.map(p => p.userId).filter((id): id is string => Boolean(id))
+  )
+  const eligibleMembers = allMembers.filter(m => !currentParticipantUserIds.has(m.id))
+  const ungroupedMembers = eligibleMembers.filter(m => m.existingGroupNames.length === 0)
+  const otherGroupMembers = eligibleMembers.filter(m => m.existingGroupNames.length > 0)
+
   const runAction = (
-    fn: () => Promise<{ success?: boolean; count?: number; to?: string; error?: string }>,
+    fn: () => Promise<{ success?: boolean; count?: number; to?: string; groupId?: string; error?: string }>,
     successText: (res: any) => string
   ) => {
     setStatusMsg(null)
@@ -88,64 +115,202 @@ export default function SecretSantaAdmin({
   }
 
   return (
-    <div className="bg-white rounded-2xl p-8 border border-secondary/30 shadow-sm space-y-8">
+    <div className="bg-white rounded-2xl p-8 border border-secondary/30 shadow-sm space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Gift className="w-5 h-5 text-[#b83227]" />
           <div>
             <h2 className="font-bold text-lg text-foreground">Secret Santa Exchange</h2>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold mt-1">
-              <span className="text-[#324b4c] bg-[#324b4c]/10 px-2.5 py-0.5 rounded-full">
-                {participants.length} total players ({registeredParticipants.length} website, {offlineParticipants.length} offline)
-              </span>
-              {hasMatches ? (
-                <>
-                  <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                    {assignments.length} cycle pairs ready
-                  </span>
-                  <span className="text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-                    Web Revealed: {revealedCount} / {registeredAssignments.length}
-                  </span>
-                </>
-              ) : (
-                <span className="text-foreground/60 bg-gray-100 px-2.5 py-0.5 rounded-full">
-                  Matches not drawn yet
-                </span>
-              )}
-            </div>
+            <p className="text-xs text-foreground/60 mt-0.5">
+              Create separate Secret Santa groups and send targeted reveal emails to each group independently.
+            </p>
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => setShowEmailPreview(v => !v)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-secondary/30 text-xs font-bold text-foreground hover:bg-gray-50 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-secondary/30 text-xs font-bold text-foreground hover:bg-gray-50 transition-colors cursor-pointer self-start sm:self-auto"
         >
           {showEmailPreview ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           {showEmailPreview ? 'Hide Email Sample' : 'View Email Sample'}
         </button>
       </div>
 
-      {/* SQL Table Reminder if not created yet */}
+      {/* Migration Banner if secret_santa_groups doesn't exist yet */}
+      {tableReady && !groupsReady && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-sm text-amber-900">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold">Run multi-group SQL migration to add another group</p>
+            <p className="text-xs mt-1 text-amber-800">
+              Run <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa_groups.sql</code> in your Supabase SQL Editor. It keeps all 30 existing pairings and reveal statuses safe inside &quot;Main Group&quot; and lets you create new independent groups.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Initial SQL Table Reminder if tables missing entirely */}
       {!tableReady && (
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-sm text-amber-900">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">Database setup needed</p>
             <p className="text-xs mt-1 text-amber-800">
-              Run <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa.sql</code> in your Supabase SQL Editor first to create the Secret Santa tables and pre-load all 30 players (29 members + Mariam Mofeed).
+              Run <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa.sql</code> and <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">supabase_secret_santa_groups.sql</code> in your Supabase SQL Editor.
             </p>
           </div>
         </div>
       )}
 
-      {/* Offline Player Assignment Callout (so Admin can tell Mariam Mofeed manually without emailing her) */}
+      {/* Group Tabs Bar */}
+      {tableReady && (
+        <div className="flex flex-wrap items-center gap-2 pb-4 border-b border-gray-100">
+          {groups.map(g => {
+            const isSelected = currentGroup?.id === g.id
+            const gSent = g.assignments.some(a => Boolean(a.email_sent_at))
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => {
+                  setActiveGroupId(g.id)
+                  setSelectedUserId('')
+                  setShowPairings(false)
+                  setStatusMsg(null)
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
+                  isSelected
+                    ? 'bg-[#324b4c] text-white border-[#324b4c] shadow-xs'
+                    : 'bg-gray-50 text-foreground/75 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <span>{g.name}</span>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                  isSelected ? 'bg-white/20 text-white' : 'bg-gray-200 text-foreground/70'
+                }`}>
+                  {g.participants.length}
+                </span>
+                {gSent && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                    isSelected ? 'bg-emerald-400/25 text-emerald-100' : 'bg-emerald-100 text-emerald-700'
+                  }`}>
+                    Sent
+                  </span>
+                )}
+              </button>
+            )
+          })}
+
+          {groupsReady && !showNewGroupInput && (
+            <button
+              type="button"
+              onClick={() => setShowNewGroupInput(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-dashed border-[#b83227]/50 text-[#b83227] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              New Group
+            </button>
+          )}
+
+          {groupsReady && showNewGroupInput && (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder="e.g. Round 2 (6 New)"
+                className="px-3 py-1.5 border border-secondary/30 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-secondary/20"
+              />
+              <button
+                type="button"
+                disabled={isPending || !newGroupName.trim()}
+                onClick={() => {
+                  const name = newGroupName
+                  runAction(
+                    () => createSecretSantaGroup(name),
+                    (r) => {
+                      if (r.groupId) setActiveGroupId(r.groupId)
+                      setNewGroupName('')
+                      setShowNewGroupInput(false)
+                      setShowPairings(false)
+                      return `Created Secret Santa group "${name.trim()}"!`
+                    }
+                  )
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#b83227] text-white text-xs font-bold hover:bg-[#9c281f] disabled:opacity-40 cursor-pointer"
+              >
+                Create
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewGroupInput(false)
+                  setNewGroupName('')
+                }}
+                className="text-xs font-bold text-foreground/50 hover:text-foreground px-1.5 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Selected Group Status Pills */}
+      {currentGroup && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <span className="text-[#324b4c] bg-[#324b4c]/10 px-2.5 py-0.5 rounded-full">
+              {currentGroup.name}: {participants.length} players ({registeredParticipants.length} website, {offlineParticipants.length} offline)
+            </span>
+            {hasMatches ? (
+              <>
+                <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  {assignments.length} cycle pairs ready
+                </span>
+                <span className="text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                  Web Revealed: {revealedCount} / {registeredAssignments.length}
+                </span>
+              </>
+            ) : (
+              <span className="text-foreground/60 bg-gray-100 px-2.5 py-0.5 rounded-full">
+                Matches not drawn yet
+              </span>
+            )}
+          </div>
+
+          {groupsReady && groups.length > 1 && !emailsAlreadySent && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => {
+                if (!window.confirm(`Delete "${currentGroup.name}" and its participants?`)) return
+                runAction(
+                  () => deleteSecretSantaGroup(currentGroup.id),
+                  () => {
+                    const fallback = groups.find(g => g.id !== currentGroup.id)
+                    if (fallback) setActiveGroupId(fallback.id)
+                    return `Deleted group "${currentGroup.name}".`
+                  }
+                )
+              }}
+              className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete Empty/Unsent Group
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Offline Player Assignment Callout for this group */}
       {hasMatches && offlineAssignments.length > 0 && (
         <div className="p-4 rounded-2xl bg-[#FEF2F2] border border-[#b83227]/30 space-y-2">
           <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#b83227]">
             <UserCheck className="w-4 h-4" />
-            <span>Offline Player Assignment (Tell Directly, No Email Sent)</span>
+            <span>Offline Player Assignment in {currentGroup?.name} (Tell Directly, No Email Sent)</span>
           </div>
           <div className="space-y-1.5">
             {offlineAssignments.map(a => (
@@ -181,7 +346,7 @@ export default function SecretSantaAdmin({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Left: Participants & Matching Controls */}
+        {/* Left: Selected Group Participants & Matching Controls */}
         <div className="space-y-6">
           {/* Participants Box */}
           <div className="bg-gray-50/70 rounded-2xl p-5 border border-secondary/20 space-y-4">
@@ -189,17 +354,17 @@ export default function SecretSantaAdmin({
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-secondary" />
                 <h3 className="text-sm font-bold text-foreground">
-                  Participants ({participants.length})
+                  {currentGroup?.name || 'Group'} Participants ({participants.length})
                 </h3>
               </div>
-              {tableReady && participants.length === 0 && (
+              {tableReady && groupsReady && currentGroup && participants.length === 0 && currentGroup.name === 'Main Group' && (
                 <button
                   type="button"
                   disabled={isPending}
                   onClick={() =>
                     runAction(
-                      loadDefaultSecretSantaParticipants,
-                      (r) => `Loaded ${r.count} Secret Santa players (29 members + Mariam Mofeed)!`
+                      () => loadDefaultSecretSantaParticipants(currentGroup.id),
+                      (r) => `Loaded ${r.count} Secret Santa players!`
                     )
                   }
                   className="px-3 py-1.5 rounded-lg bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
@@ -210,21 +375,34 @@ export default function SecretSantaAdmin({
             </div>
 
             {/* Add Registered Member or Offline Guest */}
-            {tableReady && !hasMatches && (
+            {tableReady && groupsReady && currentGroup && !hasMatches && (
               <div className="space-y-2">
-                {availableMembers.length > 0 && (
+                {eligibleMembers.length > 0 && (
                   <div className="flex gap-2">
                     <select
                       value={selectedUserId}
                       onChange={(e) => setSelectedUserId(e.target.value)}
                       className="flex-1 px-3 py-2 border border-secondary/30 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-secondary/20"
                     >
-                      <option value="">Add a registered member...</option>
-                      {availableMembers.map(m => (
-                        <option key={m.id} value={m.id}>
-                          {m.full_name} ({m.email})
-                        </option>
-                      ))}
+                      <option value="">Choose a member to add to {currentGroup.name}...</option>
+                      {ungroupedMembers.length > 0 && (
+                        <optgroup label={`Not in any Secret Santa group (${ungroupedMembers.length})`}>
+                          {ungroupedMembers.map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.full_name} ({m.email})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {otherGroupMembers.length > 0 && (
+                        <optgroup label={`Already in another group (${otherGroupMembers.length})`}>
+                          {otherGroupMembers.map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.full_name} [in {m.existingGroupNames.join(', ')}]
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                     <button
                       type="button"
@@ -232,10 +410,10 @@ export default function SecretSantaAdmin({
                       onClick={() => {
                         const id = selectedUserId
                         runAction(
-                          () => addSecretSantaParticipant(id),
+                          () => addSecretSantaParticipant(id, currentGroup.id),
                           () => {
                             setSelectedUserId('')
-                            return 'Member added to Secret Santa!'
+                            return `Added to ${currentGroup.name}!`
                           }
                         )
                       }}
@@ -261,10 +439,10 @@ export default function SecretSantaAdmin({
                     onClick={() => {
                       const name = guestNameInput
                       runAction(
-                        () => addSecretSantaGuest(name),
+                        () => addSecretSantaGuest(name, currentGroup.id),
                         () => {
                           setGuestNameInput('')
-                          return 'Offline guest added to Secret Santa!'
+                          return `Added offline guest to ${currentGroup.name}!`
                         }
                       )
                     }}
@@ -295,14 +473,14 @@ export default function SecretSantaAdmin({
                         Offline
                       </span>
                     )}
-                    {!hasMatches && (
+                    {groupsReady && currentGroup && !hasMatches && (
                       <button
                         type="button"
                         disabled={isPending}
                         onClick={() =>
                           runAction(
-                            () => removeSecretSantaParticipant(p.id),
-                            () => `Removed ${p.full_name} from Secret Santa.`
+                            () => removeSecretSantaParticipant(p.id, currentGroup.id),
+                            () => `Removed ${p.full_name} from ${currentGroup.name}.`
                           )
                         }
                         className="text-foreground/40 hover:text-rose-600 cursor-pointer"
@@ -315,7 +493,7 @@ export default function SecretSantaAdmin({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-foreground/50 italic">No participants loaded yet.</p>
+              <p className="text-xs text-foreground/50 italic">No participants added to this group yet. Pick members above!</p>
             )}
           </div>
 
@@ -323,39 +501,45 @@ export default function SecretSantaAdmin({
           <div className="bg-gray-50/70 rounded-2xl p-5 border border-secondary/20 space-y-4">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#b83227]" />
-              <h3 className="text-sm font-bold text-foreground">Draw Matches & Send Emails</h3>
+              <h3 className="text-sm font-bold text-foreground">
+                Draw & Email: {currentGroup?.name || 'Group'}
+              </h3>
             </div>
 
             <p className="text-xs text-foreground/70 leading-relaxed">
-              Matches are generated as a single randomized ring across all {participants.length} players so nobody draws themselves and X giving to Y never means Y gives to X.
+              Draws one independent ring across only the {participants.length} players in <strong>{currentGroup?.name}</strong> (nobody draws themselves, X -&gt; Y never implies Y -&gt; X). Other groups are untouched.
             </p>
 
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
-                disabled={isPending || !tableReady || participants.length < 3 || emailsAlreadySent}
+                disabled={isPending || !tableReady || !groupsReady || !currentGroup || participants.length < 3 || emailsAlreadySent}
                 onClick={() =>
-                  runAction(
-                    generateSecretSantaMatches,
-                    (r) => `Generated ${r.count} clever Secret Santa matches!`
+                  currentGroup && runAction(
+                    () => generateSecretSantaMatches(currentGroup.id),
+                    (r) => `Generated ${r.count} Secret Santa pairs for ${currentGroup.name}!`
                   )
                 }
                 className="flex-1 min-w-[190px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
               >
                 <Shuffle className="w-4 h-4" />
-                {hasMatches ? 'Re-draw Secret Santa Matches' : 'Generate Secret Santa Matches'}
+                {hasMatches ? 'Re-draw Group Matches' : 'Generate Group Matches'}
               </button>
 
-              {hasMatches && (
+              {groupsReady && currentGroup && hasMatches && (
                 <button
                   type="button"
                   disabled={isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    const warnMsg = emailsAlreadySent
+                      ? `WARNING: Emails have ALREADY been sent for "${currentGroup.name}" (${revealedCount} revealed!). Resetting will erase these pairings. Continue?`
+                      : `Reset matches for "${currentGroup.name}"?`
+                    if (!window.confirm(warnMsg)) return
                     runAction(
-                      resetSecretSantaMatches,
-                      () => 'Matches cleared. You can now edit participants or draw again.'
+                      () => resetSecretSantaMatches(currentGroup.id),
+                      () => `Cleared matches for ${currentGroup.name}.`
                     )
-                  }
+                  }}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 disabled:opacity-40 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -366,7 +550,7 @@ export default function SecretSantaAdmin({
 
             {emailsAlreadySent && (
               <p className="text-[11px] font-semibold text-amber-700">
-                Emails have already been sent to {emailsSentCount} website participants. Reset matches first if you ever need to restart.
+                Emails already sent to {emailsSentCount} website players in {currentGroup?.name}.
               </p>
             )}
 
@@ -391,19 +575,21 @@ export default function SecretSantaAdmin({
 
               <button
                 type="button"
-                disabled={isPending || !hasMatches || registeredAssignments.length === 0}
-                onClick={() =>
+                disabled={isPending || !groupsReady || !currentGroup || !hasMatches || registeredAssignments.length === 0}
+                onClick={() => {
+                  if (!currentGroup) return
+                  if (emailsAlreadySent && !window.confirm(`Emails were already sent to ${currentGroup.name}. Send again?`)) return
                   runAction(
-                    sendSecretSantaEmails,
-                    (r) => `Reveal email sent via BCC to ${r.count} website participants! (Offline guests excluded)`
+                    () => sendSecretSantaEmails(currentGroup.id),
+                    (r) => `Reveal email sent via BCC to ${r.count} players in ${currentGroup.name}!`
                   )
-                }
+                }}
                 className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#b83227] text-white text-xs font-bold hover:bg-[#9c281f] transition-colors disabled:opacity-40 cursor-pointer shadow-xs"
               >
                 <Send className="w-4 h-4" />
                 {emailsAlreadySent
-                  ? 'Resend to Website Players'
-                  : `Send to ${registeredAssignments.length || registeredParticipants.length} Registered`}
+                  ? `Resend to ${currentGroup?.name}`
+                  : `Send to ${registeredAssignments.length || registeredParticipants.length} in Group`}
               </button>
             </div>
 
@@ -416,7 +602,7 @@ export default function SecretSantaAdmin({
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground/60 hover:text-foreground cursor-pointer"
                 >
                   {showPairings ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  {showPairings ? 'Hide All Pairings (Protect Spoils)' : 'Peek at All Pairings (Spoilers!)'}
+                  {showPairings ? `Hide ${currentGroup?.name} Pairings` : `Peek at ${currentGroup?.name} Pairings (Spoilers!)`}
                 </button>
 
                 {showPairings && (
@@ -456,7 +642,7 @@ export default function SecretSantaAdmin({
                 <h3 className="text-sm font-bold text-foreground">Email Sample Preview</h3>
               </div>
               <span className="text-[11px] font-semibold text-foreground/50">
-                Sent to the {registeredParticipants.length} website players (excludes offline guests)
+                Sent to the {registeredParticipants.length} website players in {currentGroup?.name}
               </span>
             </div>
             <div className="rounded-xl overflow-hidden border border-secondary/20 bg-[#FCF8F2] flex-1 min-h-[520px]">

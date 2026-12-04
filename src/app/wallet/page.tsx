@@ -113,13 +113,13 @@ export default async function WalletPage(props: {
       .from('secret_santa_participants')
       .select('id, user_id')
       .eq('user_id', userId)
-      .maybeSingle()
       .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
     adminClient
       .from('secret_santa_assignments')
-      .select('receiver_participant_id, revealed_at')
+      .select('id, receiver_participant_id, revealed_at')
       .eq('giver_user_id', userId)
-      .maybeSingle()
+      .order('created_at', { ascending: false })
+      .limit(1)
       .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
     cookies(),
   ]);
@@ -245,9 +245,10 @@ export default async function WalletPage(props: {
   // Secret Santa status (strictly for the signed-in user only; supports guest match names like Mariam Mofeed)
   const isSantaParticipant = santaPartRes.error
     ? DEFAULT_SECRET_SANTA_USERS.some(u => u.id === userId)
-    : Boolean(santaPartRes.data);
+    : Array.isArray(santaPartRes.data) && santaPartRes.data.length > 0;
   let santaMatchName: string | null = null;
-  const santaAssignment = santaAssignRes.data as { receiver_participant_id: string; revealed_at: string | null } | null;
+  const santaAssignmentsList = Array.isArray(santaAssignRes.data) ? santaAssignRes.data : [];
+  const santaAssignment = (santaAssignmentsList[0] || null) as { id: string; receiver_participant_id: string; revealed_at: string | null } | null;
   if (santaAssignment?.receiver_participant_id) {
     const { data: receiverParticipant } = await adminClient
       .from('secret_santa_participants')
