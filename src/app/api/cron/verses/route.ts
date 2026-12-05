@@ -1,15 +1,11 @@
-import { distributeVersesCore } from '@/lib/cronJobs';
+import { distributeVersesCore, isAuthorizedCronRequest } from '@/lib/cronJobs';
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 
 export const maxDuration = 60; // Allow max duration to handle batching delays
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const key = searchParams.get('key');
-  
-  // Simple auth so nobody else can trigger your emails
-  if (key !== 'upperroom2024') {
+  if (!isAuthorizedCronRequest(request, false)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

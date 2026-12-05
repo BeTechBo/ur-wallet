@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import crypto from 'crypto'
 import { render } from '@react-email/render'
 import React from 'react'
 import { createAdminClient } from '@/utils/supabase/admin'
@@ -6,6 +7,37 @@ import { getCairoDateAndHour } from '@/lib/egyptTime'
 import VerseEmail from '@/emails/VerseEmail'
 import DailyPuzzleEmail from '@/emails/DailyPuzzleEmail'
 import versesData from '@/data/verses.json'
+
+const FALLBACK_CRON_KEY = 'ur_cron_3c34292a0fd3f637088e7881'
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a)
+  const bufB = Buffer.from(b)
+  if (bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+export function isAuthorizedCronRequest(request: Request, allowVercelUaFallback = false): boolean {
+  const { searchParams } = new URL(request.url)
+  const key = searchParams.get('key') || ''
+  const authHeader = request.headers.get('authorization') || ''
+  const userAgent = request.headers.get('user-agent') || ''
+
+  const activeCronKey = process.env.ADMIN_CRON_KEY || FALLBACK_CRON_KEY
+  if (key && safeEqual(key, activeCronKey)) {
+    return true
+  }
+
+  if (process.env.CRON_SECRET && safeEqual(authHeader, `Bearer ${process.env.CRON_SECRET}`)) {
+    return true
+  }
+
+  if (allowVercelUaFallback && !process.env.CRON_SECRET && userAgent.includes('vercel-cron')) {
+    return true
+  }
+
+  return false
+}
 
 export const transporter = nodemailer.createTransport({
   service: 'gmail',

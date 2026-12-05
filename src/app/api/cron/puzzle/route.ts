@@ -1,20 +1,11 @@
-import { runDailyPuzzleCronCore } from '@/lib/cronJobs';
+import { isAuthorizedCronRequest, runDailyPuzzleCronCore } from '@/lib/cronJobs';
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const key = searchParams.get('key');
-  const authHeader = request.headers.get('authorization');
-  const userAgent = request.headers.get('user-agent') || '';
-
-  const isVercelCron =
-    (process.env.CRON_SECRET && authHeader === `Bearer ${process.env.CRON_SECRET}`) ||
-    (!process.env.CRON_SECRET && userAgent.includes('vercel-cron'));
-
-  if (key !== 'upperroom2024' && !isVercelCron) {
+  if (!isAuthorizedCronRequest(request, true)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
