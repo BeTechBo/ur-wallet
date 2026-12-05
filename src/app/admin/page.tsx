@@ -1,7 +1,9 @@
 import { Users, Coins, Mail, Plus, Trophy, Cake, Calendar, CheckCircle, Clock, Sparkles, Award, TrendingUp, TrendingDown } from 'lucide-react';
 import { registerMember, distributeVerses, sendBirthdayAction, distributeSchedule, distributeLeaderboard, finalizeRankArrowsNow } from '@/app/actions';
+import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { calculateRankTrends } from '@/lib/rankTrends';
 import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
 import AwardForm from './AwardForm';
@@ -15,6 +17,23 @@ import SecretSantaEmail from '@/emails/SecretSantaEmail';
 import React from 'react';
 
 export default async function AdminDashboard(props: { searchParams?: Promise<{ error?: string }> }) {
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
+
+  if (!authData.user) {
+    redirect('/?error=' + encodeURIComponent('Please sign in with an admin account.'));
+  }
+
+  const { data: callerProfile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', authData.user.id)
+    .single();
+
+  if (callerProfile?.role !== 'admin') {
+    redirect('/wallet');
+  }
+
   const adminClient = createAdminClient();
   const { data: users } = await adminClient.from('profiles').select('id, email, full_name, date_of_birth').eq('role', 'user');
   const { data: allTransactions } = await adminClient.from('transactions').select('user_id, points_added, event_name, created_at');

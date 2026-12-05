@@ -1,4 +1,5 @@
-import { distributeVerses } from '@/app/actions';
+import { distributeVersesCore } from '@/lib/cronJobs';
+import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 
 export const maxDuration = 60; // Allow max duration to handle batching delays
@@ -13,8 +14,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    // Call our existing server action which automatically handles batching of 20
-    await distributeVerses();
+    // Call shared verse distribution helper (batches of 20)
+    await distributeVersesCore();
+    revalidatePath('/admin');
+    revalidatePath('/wallet');
     return NextResponse.json({ success: true, message: 'Verse distribution batch executed successfully' });
   } catch (error: any) {
     console.error('Cron distribution error:', error);

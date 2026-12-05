@@ -4,71 +4,63 @@ import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { PACKAGES } from '@/lib/packages'
 import { getCairoDateAndHour } from '@/lib/egyptTime'
-import nodemailer from 'nodemailer'
+import {
+  transporter,
+  siteUrl,
+  sendBccBroadcast,
+  distributeVersesCore,
+  sendDailyPuzzleAlertCore,
+} from '@/lib/cronJobs'
 import { render } from '@react-email/render'
 import WelcomeEmail from '@/emails/WelcomeEmail'
 import PointsEmail from '@/emails/PointsEmail'
-import VerseEmail from '@/emails/VerseEmail'
 import BirthdayEmail from '@/emails/BirthdayEmail'
 import ScheduleEmail from '@/emails/ScheduleEmail'
 import LeaderboardEmail from '@/emails/LeaderboardEmail'
 import GiftEmail from '@/emails/GiftEmail'
 import ResetPasswordEmail from '@/emails/ResetPasswordEmail'
-import DailyPuzzleEmail from '@/emails/DailyPuzzleEmail'
 import SecretSantaEmail from '@/emails/SecretSantaEmail'
 import { DEFAULT_SECRET_SANTA_USERS, DEFAULT_SECRET_SANTA_GUESTS, generateSecretSantaPairs } from '@/lib/secretSanta'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
-import versesData from '@/data/verses.json'
 import React from 'react'
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
-})
+async function getAdminUser() {
+  const supabase = await createClient()
+  const { data: authData } = await supabase.auth.getUser()
+  if (!authData.user) return { status: 'unauthenticated' as const }
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : 
-  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'))
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', authData.user.id)
+    .single()
 
-/**
- * Send a broadcast email via BCC in batches of up to 95 recipients.
- * Gmail SMTP caps total recipients per message at 100 (To + BCC), so 95 keeps
- * our ~80 members in 1 single email while protecting against future growth.
- */
-async function sendBccBroadcast({
-  emails,
-  subject,
-  html,
-  headers,
-  context,
-}: {
-  emails: string[]
-  subject: string
-  html: string
-  headers?: Record<string, string>
-  context: string
-}) {
-  const BATCH_SIZE = 95
-  for (let i = 0; i < emails.length; i += BATCH_SIZE) {
-    const batch = emails.slice(i, i + BATCH_SIZE)
-    try {
-      await transporter.sendMail({
-        from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-        to: process.env.GMAIL_USER,
-        bcc: batch,
-        subject,
-        html,
-        ...(headers ? { headers } : {}),
-      })
-    } catch (e) {
-      console.error(`${context} BCC email failed for batch starting at ${i}:`, e)
-      throw e
+  if (profile?.role !== 'admin') return { status: 'forbidden' as const }
+  return { status: 'ok' as const, user: authData.user }
+}
+
+async function assertAdminOrRedirect() {
+  const res = await getAdminUser()
+  if (res.status === 'unauthenticated') {
+    redirect('/?error=' + encodeURIComponent('Please sign in with an admin account.'))
+  }
+  if (res.status === 'forbidden') {
+    redirect('/wallet')
+  }
+  return res.user
+}
+
+async function verifyNotMemberUser(): Promise<string | null> {
+  try {
+    const res = await getAdminUser()
+    if (res.status !== 'ok') {
+      return 'Unauthorized: admin access required.'
     }
+    return null
+  } catch {
+    return 'Unauthorized: admin access required.'
   }
 }
 
@@ -105,6 +97,7 @@ export async function logout() {
 
 // REGISTER MEMBER
 export async function registerMember(formData: FormData) {
+  await assertAdminOrRedirect()
   const email = formData.get('email') as string
   const fullName = formData.get('fullName') as string
   const major = formData.get('major') as string
@@ -175,6 +168,7 @@ export async function registerMember(formData: FormData) {
 
 // AWARD UR-COINS
 export async function awardCoins(formData: FormData) {
+  await assertAdminOrRedirect()
   const userIds = formData.getAll('userIds') as string[]
   const packageId = formData.get('packageId') as string
   
@@ -250,102 +244,18 @@ export async function awardCoins(formData: FormData) {
 
 // DISTRIBUTE VERSES
 export async function distributeVerses(formData?: FormData) {
-  const adminClient = createAdminClient()
-  
-  const targetUserId = formData?.get('userId') as string;
-  
-  // Pick 10 random verses from the full list to serve as today's pool
-  const selectedVerses = [...versesData].sort(() => 0.5 - Math.random()).slice(0, 10)
-  if (selectedVerses.length === 0) return
-  
-  let targetUsers: any[] = [];
-  
-  if (targetUserId && targetUserId !== 'all') {
-    const { data } = await adminClient.from('profiles').select('id, email').eq('role', 'user').eq('id', targetUserId);
-    targetUsers = data || [];
-  } else {
-    // BATCHING MODE: Get users who haven't received a verse today (limit 20)
-    const startOfToday = new Date();
-    startOfToday.setUTCHours(0, 0, 0, 0);
-    
-    // Find who already got a verse today
-    const { data: versesToday } = await adminClient
-      .from('verses')
-      .select('user_id')
-      .gte('created_at', startOfToday.toISOString());
-      
-    const usersWithVerseToday = new Set(versesToday?.map(v => v.user_id) || []);
-    
-    // Get all users and filter out those who already got one today
-    const { data: allUsers } = await adminClient.from('profiles').select('id, email').eq('role', 'user');
-    if (allUsers) {
-      targetUsers = allUsers.filter(u => !usersWithVerseToday.has(u.id)).slice(0, 20);
-    }
-  }
-  
-  if (targetUsers.length === 0) return;
-  
-  const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
-  
-  for (const user of targetUsers) {
-     // Pick a random verse from today's pool of 10 for THIS specific user
-     const randomVerse = selectedVerses[Math.floor(Math.random() * selectedVerses.length)];
-     
-     // Check if this specific user already has this verse in their dashboard
-     const { data: existingVerse } = await adminClient
-       .from('verses')
-       .select('id')
-       .eq('user_id', user.id)
-       .eq('verse_text', randomVerse.text)
-       .maybeSingle()
-     
-     // Only add it to their dashboard if they don't already have it
-     if (!existingVerse) {
-       await adminClient.from('verses').insert({
-         user_id: user.id,
-         verse_text: randomVerse.text,
-         reference: randomVerse.reference
-       })
-     } else {
-       // CRITICAL FIX: If they already had this verse, we MUST update its timestamp to right now.
-       // Otherwise, the batching script won't know they received an email today, and will send them 
-       // another email every hour!
-       await adminClient.from('verses').update({ 
-         created_at: new Date().toISOString() 
-       }).eq('id', existingVerse.id)
-     }
-     
-     // Always send the email, even if they already have it in the dashboard
-     try {
-       const htmlStr = await render(VerseEmail({ 
-        verseText: randomVerse.text, 
-        verseReference: randomVerse.reference,
-        englishVerseText: randomVerse.english_text,
-        englishVerseReference: randomVerse.english_reference,
-        walletUrl: `${siteUrl}/wallet` 
-      }) as React.ReactElement)
-       await transporter.sendMail({
-         from: `"The Upper Room" <${process.env.GMAIL_USER}>`,
-         to: user.email,
-         subject: 'Echoes from the Upper Room',
-         html: htmlStr,
-       })
-     } catch(e) {
-       console.error('Email failed to send:', e)
-     }
-     
-     // Add a 1.5 second delay between emails to prevent Gmail spam blocking
-     await delay(1500);
-  }
-  
+  await assertAdminOrRedirect()
+  const targetUserId = formData?.get('userId') as string | undefined
+  await distributeVersesCore(targetUserId)
   revalidatePath('/admin')
   revalidatePath('/wallet')
 }
 
 export async function updateMyProfile(formData: FormData) {
-  const adminClient = createAdminClient()
-  const { data: authData } = await adminClient.auth.getUser()
+  const supabase = await createClient()
+  const { data: authData } = await supabase.auth.getUser()
   if (!authData?.user) return
+  const adminClient = createAdminClient()
   
   const fullName = formData.get('fullName') as string
   const major = formData.get('major') as string
@@ -370,6 +280,7 @@ export async function updateMyProfile(formData: FormData) {
 
 
 export async function saveEvent(formData: FormData) {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient()
   
   const id = formData.get('id') as string;
@@ -409,6 +320,7 @@ export async function saveEvent(formData: FormData) {
 }
 
 export async function deleteEvent(formData: FormData) {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient()
   const id = formData.get('id') as string;
   if (id) {
@@ -420,6 +332,7 @@ export async function deleteEvent(formData: FormData) {
 
 
 export async function sendBirthdayAction(formData: FormData) {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient()
   const userId = formData.get('userId') as string;
   if (!userId) return;
@@ -443,6 +356,7 @@ export async function sendBirthdayAction(formData: FormData) {
 }
 // DISTRIBUTE SCHEDULE
 export async function distributeSchedule(formData: FormData) {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient()
   const eventIds = formData.getAll('eventIds') as string[];
 
@@ -510,6 +424,7 @@ export async function distributeSchedule(formData: FormData) {
 
 // DISTRIBUTE TOP 5 LEADERBOARD
 export async function distributeLeaderboard(formData: FormData) {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient();
   const customNote = (formData.get('customNote') as string)?.trim() || undefined;
 
@@ -615,6 +530,12 @@ export async function submitChallengeAnswer({
   guess: string
   cluesRevealed?: number
 }): Promise<{ success: boolean; correct: boolean; coinsAwarded?: number; rank?: number; error?: string }> {
+  const supabase = await createClient()
+  const { data: authData } = await supabase.auth.getUser()
+  if (!authData.user || authData.user.id !== userId) {
+    return { success: false, correct: false, error: 'Unauthorized' }
+  }
+
   const adminClient = createAdminClient()
 
   // Get the challenge to find character_id
@@ -682,6 +603,7 @@ export async function submitChallengeAnswer({
 
 // ADMIN: RESET SPECIFIC CHALLENGE BY ID OR CHARACTER ID
 export async function resetDailyChallenge(formData: FormData) {
+  await assertAdminOrRedirect()
   const challengeId = formData.get('challengeId') as string
   const characterId = formData.get('characterId') as string
   const adminClient = createAdminClient()
@@ -698,6 +620,7 @@ export async function resetDailyChallenge(formData: FormData) {
 
 // ADMIN: RESET TEST CHARACTERS (MARTHA AND VIRGIN MARY)
 export async function resetTestCharacters() {
+  await assertAdminOrRedirect()
   const adminClient = createAdminClient()
   await adminClient
     .from('daily_challenges')
@@ -710,6 +633,7 @@ export async function resetTestCharacters() {
 
 // ADMIN: SET TODAY'S CHALLENGE
 export async function setDailyChallenge(formData: FormData) {
+  await assertAdminOrRedirect()
   const characterId = formData.get('characterId') as string
   const sendAlert = formData.get('sendAlert') === 'on'
   if (!characterId) return
@@ -761,6 +685,7 @@ export async function setDailyChallenge(formData: FormData) {
 
 // ADMIN: FINALIZE RANK ARROWS NOW
 export async function finalizeRankArrowsNow() {
+  await assertAdminOrRedirect()
   try {
     const cookieStore = await cookies()
     cookieStore.set('ur_arrows_settled_at', Date.now().toString(), {
@@ -988,178 +913,14 @@ export async function updatePassword(formData: FormData) {
 
 // ADMIN: SEND DAILY PUZZLE LIVE ALERT TO ALL MEMBERS VIA BCC
 export async function sendDailyPuzzleAlert(challengeId?: string): Promise<{ success?: boolean; count?: number; error?: string }> {
-  try {
-    const adminClient = createAdminClient()
-    const { data: users, error } = await adminClient
-      .from('profiles')
-      .select('email')
-      .eq('role', 'user')
-
-    if (error) {
-      return { error: error.message }
-    }
-
-    const emails = Array.from(
-      new Set(
-        (users || [])
-          .map((u) => (u.email || '').trim())
-          .filter((e) => e.includes('@'))
-      )
-    )
-
-    if (emails.length === 0) {
-      return { error: 'No member emails found.' }
-    }
-
-    const htmlStr = await render(
-      DailyPuzzleEmail({ loginUrl: `${siteUrl}/` }) as React.ReactElement
-    )
-
-    await sendBccBroadcast({
-      emails,
-      subject: '⚡ New Daily Quest Puzzle Is Live Now!',
-      html: htmlStr,
-      context: 'Daily puzzle',
-    })
-
-    // Stamp alert_sent_at if column exists so automated cron skips double-sending
-    try {
-      const targetDate = getCairoDateAndHour().dateStr
-      if (challengeId) {
-        await adminClient
-          .from('daily_challenges')
-          .update({ alert_sent_at: new Date().toISOString() })
-          .eq('id', challengeId)
-      } else {
-        await adminClient
-          .from('daily_challenges')
-          .update({ alert_sent_at: new Date().toISOString() })
-          .eq('active_date', targetDate)
-      }
-    } catch {
-      // Column alert_sent_at may not exist yet
-    }
-
-    return { success: true, count: emails.length }
-  } catch (e: any) {
-    console.error('Failed to send daily puzzle alert:', e)
-    return { error: e?.message || 'Failed to send puzzle alert email.' }
-  }
-}
-
-// CRON: AUTO-PUBLISH (IF NEEDED) AND SEND 8:00 PM EGYPT DAILY PUZZLE ALERT
-export async function runDailyPuzzleCron(): Promise<{
-  success: boolean
-  skipped?: boolean
-  reason?: string
-  characterId?: string
-  alertCount?: number
-  error?: string
-}> {
-  try {
-    const adminClient = createAdminClient()
-    const { dateStr: todayEgypt } = getCairoDateAndHour()
-
-    // Check if today already has a challenge
-    let todayChallenge: { id: string; character_id: string; alert_sent_at?: string | null } | null = null
-    const withCol = await adminClient
-      .from('daily_challenges')
-      .select('id, character_id, alert_sent_at')
-      .eq('active_date', todayEgypt)
-      .maybeSingle()
-
-    if (withCol.error) {
-      // Fallback if alert_sent_at column hasn't been added yet
-      const withoutCol = await adminClient
-        .from('daily_challenges')
-        .select('id, character_id')
-        .eq('active_date', todayEgypt)
-        .maybeSingle()
-      todayChallenge = withoutCol.data || null
-    } else {
-      todayChallenge = withCol.data || null
-    }
-
-    // If no challenge is set for today yet, pick a random unused character
-    if (!todayChallenge) {
-      const { BIBLE_CHARACTERS } = await import('@/data/bible-characters')
-      const { data: usedRows } = await adminClient
-        .from('daily_challenges')
-        .select('character_id')
-      const usedSet = new Set((usedRows || []).map((r: any) => r.character_id))
-      const available = BIBLE_CHARACTERS.filter(c => !usedSet.has(c.id))
-
-      if (available.length === 0) {
-        return { success: false, error: 'No unused Bible characters remaining.' }
-      }
-
-      const chosen = available[Math.floor(Math.random() * available.length)]
-      const { data: inserted, error: insertErr } = await adminClient
-        .from('daily_challenges')
-        .insert({
-          character_id: chosen.id,
-          active_date: todayEgypt,
-        })
-        .select('id, character_id')
-        .single()
-
-      if (insertErr || !inserted) {
-        return { success: false, error: insertErr?.message || 'Failed to create daily challenge.' }
-      }
-
-      todayChallenge = inserted
-    }
-
-    if (todayChallenge.alert_sent_at) {
-      return {
-        success: true,
-        skipped: true,
-        reason: 'Alert already sent for today.',
-        characterId: todayChallenge.character_id,
-      }
-    }
-
-    const alertRes = await sendDailyPuzzleAlert(todayChallenge.id)
-    if (alertRes.error) {
-      return { success: false, error: alertRes.error }
-    }
-
-    revalidatePath('/admin')
-    revalidatePath('/wallet')
-
-    return {
-      success: true,
-      characterId: todayChallenge.character_id,
-      alertCount: alertRes.count,
-    }
-  } catch (e: any) {
-    console.error('Daily puzzle cron failed:', e)
-    return { success: false, error: e?.message || 'Daily puzzle cron failed.' }
-  }
+  const authErr = await verifyNotMemberUser()
+  if (authErr) return { error: authErr }
+  return sendDailyPuzzleAlertCore(challengeId)
 }
 
 // ==========================================
 // SECRET SANTA ACTIONS
 // ==========================================
-
-async function verifyNotMemberUser(): Promise<string | null> {
-  try {
-    const supabase = await createClient()
-    const { data: authData } = await supabase.auth.getUser()
-    if (!authData.user) return null
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', authData.user.id)
-      .single()
-    if (profile?.role !== 'admin') {
-      return 'Unauthorized: admin access required.'
-    }
-    return null
-  } catch {
-    return null
-  }
-}
 
 export async function createSecretSantaGroup(name: string): Promise<{ success?: boolean; groupId?: string; error?: string }> {
   const authErr = await verifyNotMemberUser()
