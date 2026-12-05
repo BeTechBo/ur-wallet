@@ -380,24 +380,13 @@ export async function distributeSchedule(formData: FormData) {
     time: e.end_time ? `${e.start_time} - ${e.end_time}` : e.start_time,
   }));
 
-  // BCC MODE: Get all members who haven't received a schedule in the last 6 days
-  const sixDaysAgo = new Date();
-  sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
-  sixDaysAgo.setUTCHours(0, 0, 0, 0);
-
-  const { data: recentLogs } = await adminClient
-    .from('schedule_logs')
-    .select('user_id')
-    .gte('created_at', sixDaysAgo.toISOString());
-
-  const usersWithSchedule = new Set(recentLogs?.map(v => v.user_id) || []);
-
+  // BCC MODE: Send to all members (no 6-day silent block, since BCC sends everyone at once)
   const { data: allUsers } = await adminClient
     .from('profiles')
     .select('id, email, full_name')
     .eq('role', 'user');
 
-  const targetUsers = (allUsers || []).filter(u => !usersWithSchedule.has(u.id));
+  const targetUsers = allUsers || [];
   if (targetUsers.length === 0) { revalidatePath('/admin'); return; }
 
   // Render one HTML for everyone (no personalization)
@@ -462,23 +451,8 @@ export async function distributeLeaderboard(formData: FormData) {
     points: u.points,
   }));
 
-  // 2. BCC MODE: Get all members who haven't received leaderboard in the last 6 days
-  const sixDaysAgo = new Date();
-  sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
-  sixDaysAgo.setUTCHours(0, 0, 0, 0);
-
-  let recentUserIds = new Set<string>();
-  try {
-    const { data: recentLogs } = await adminClient
-      .from('leaderboard_logs')
-      .select('user_id')
-      .gte('created_at', sixDaysAgo.toISOString());
-    recentUserIds = new Set(recentLogs?.map(v => v.user_id) || []);
-  } catch (e) {
-    console.warn('leaderboard_logs query failed (table may not exist yet):', e);
-  }
-
-  const targetUsers = allUsers.filter(u => !recentUserIds.has(u.id));
+  // 2. BCC MODE: Send to all members at once (no 6-day silent block)
+  const targetUsers = allUsers;
   if (targetUsers.length === 0) { revalidatePath('/admin'); return; }
 
   // 3. Render one HTML for everyone (no personalization)
