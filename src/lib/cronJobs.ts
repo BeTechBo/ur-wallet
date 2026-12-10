@@ -174,7 +174,7 @@ export async function distributeVersesCore(targetUserId?: string) {
       console.error('Email failed to send:', e)
     }
 
-    await delay(1500)
+    await delay(400)
   }
 }
 

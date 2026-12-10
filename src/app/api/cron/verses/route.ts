@@ -1,6 +1,5 @@
 import { distributeVersesCore, isAuthorizedCronRequest } from '@/lib/cronJobs';
-import { revalidatePath } from 'next/cache';
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 
 export const maxDuration = 60; // Allow max duration to handle batching delays
 
@@ -9,14 +8,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  try {
-    // Call shared verse distribution helper (batches of 20)
-    await distributeVersesCore();
-    revalidatePath('/admin');
-    revalidatePath('/wallet');
-    return NextResponse.json({ success: true, message: 'Verse distribution batch executed successfully' });
-  } catch (error: any) {
-    console.error('Cron distribution error:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
-  }
+  // Run the 20-email batch after returning 200 OK immediately so cron-job.org never times out
+  after(async () => {
+    try {
+      await distributeVersesCore();
+    } catch (error) {
+      console.error('Cron distribution error:', error);
+    }
+  });
+
+  return NextResponse.json({ success: true, message: 'Verse distribution started' });
 }
