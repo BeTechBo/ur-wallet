@@ -2,17 +2,11 @@
 
 import { useState, useTransition, useRef, useEffect } from 'react'
 import { submitChallengeAnswer } from '@/app/actions'
-import { BIBLE_CHARACTERS } from '@/data/bible-characters'
+import { BIBLE_CHARACTERS, type BibleCharacter } from '@/data/bible-characters'
 
 type DailyChallengeProps = {
   challenge: { id: string; character_id: string; active_date: string } | null
-  character: {
-    id: string; name_en: string; name_ar: string
-    clues: [string, string, string]
-    clues_ar: [string, string, string]
-    biography: string; key_verse: string; key_verse_ref: string
-    testament: 'OT' | 'NT'
-  } | null
+  character: BibleCharacter | null
   userSubmission: { solved_at: string; coins_awarded: number } | null
   submissionsCount: number
   userId: string
@@ -64,12 +58,71 @@ function NoChallengeCard() {
   )
 }
 
+// ── Shared Bilingual Biography & Verse ────────────────────────────────────────
+
+function CharacterBioSection({ character }: { character: BibleCharacter }) {
+  return (
+    <>
+      {/* Character reveal */}
+      <div className="px-5 py-5 border-b border-[#2E4034]/8">
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D97746]">
+            {character.testament === 'OT' ? 'Old Testament' : 'New Testament'}
+          </p>
+          <p className="text-[11px] font-bold text-[#D97746]" dir="rtl">
+            {character.testament === 'OT' ? 'العهد القديم' : 'العهد الجديد'}
+          </p>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 flex-wrap">
+          <span className="text-2xl font-black text-[#2E4034] tracking-tight">{character.name_en}</span>
+          <span className="text-lg text-[#2E4034]/70 font-bold" dir="rtl">{character.name_ar}</span>
+        </div>
+      </div>
+
+      {/* Biography (English & Arabic) */}
+      <div className="px-5 py-5 border-b border-[#2E4034]/8 space-y-4">
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#2E4034]/40">About</p>
+            <p className="text-[11px] font-bold text-[#2E4034]/45" dir="rtl">نبذة عن الشخصية</p>
+          </div>
+          <p className="text-sm font-medium text-[#2E4034]/85 leading-relaxed">{character.biography}</p>
+        </div>
+        <div className="pt-3 border-t border-[#2E4034]/6">
+          <p className="text-sm font-semibold text-[#2E4034]/85 leading-relaxed" dir="rtl">
+            {character.biography_ar}
+          </p>
+        </div>
+      </div>
+
+      {/* Key verse (English & Arabic) */}
+      <div className="px-5 py-5 space-y-4">
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#2E4034]/40">Key Verse</p>
+            <p className="text-[11px] font-bold text-[#2E4034]/45" dir="rtl">آية مفتاحية</p>
+          </div>
+          <p className="text-sm text-[#416047] font-bold italic leading-relaxed">
+            &ldquo;{character.key_verse}&rdquo;
+          </p>
+          <p className="text-xs text-[#D97746] font-bold mt-1.5 tracking-wide">{character.key_verse_ref}</p>
+        </div>
+        <div className="pt-3 border-t border-[#2E4034]/6" dir="rtl">
+          <p className="text-sm text-[#416047] font-bold leading-relaxed">
+            &laquo;{character.key_verse_ar}&raquo;
+          </p>
+          <p className="text-xs text-[#D97746] font-bold mt-1.5">{character.key_verse_ref_ar}</p>
+        </div>
+      </div>
+    </>
+  )
+}
+
 // ── Solved ────────────────────────────────────────────────────────────────────
 
 function SolvedCard({
   character,
   submission,
-  rank,
 }: {
   character: NonNullable<DailyChallengeProps['character']>
   submission: NonNullable<DailyChallengeProps['userSubmission']>
@@ -85,34 +138,10 @@ function SolvedCard({
         </span>
       </div>
 
-      {/* Character reveal */}
-      <div className="px-5 py-5 border-b border-[#2E4034]/8">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D97746] mb-2">
-          {character.testament === 'OT' ? 'Old Testament' : 'New Testament'}
-        </p>
-        <div className="flex items-baseline gap-3 flex-wrap">
-          <span className="text-2xl font-black text-[#2E4034] tracking-tight">{character.name_en}</span>
-          <span className="text-lg text-[#2E4034]/60 font-bold" dir="rtl">{character.name_ar}</span>
-        </div>
-      </div>
-
-      {/* Biography */}
-      <div className="px-5 py-5 border-b border-[#2E4034]/8">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#2E4034]/40 mb-3">About</p>
-        <p className="text-sm font-medium text-[#2E4034]/85 leading-relaxed">{character.biography}</p>
-      </div>
-
-      {/* Key verse */}
-      <div className="px-5 py-5">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#2E4034]/40 mb-3">Key Verse</p>
-        <p className="text-sm text-[#416047] font-bold italic leading-relaxed">
-          &ldquo;{character.key_verse}&rdquo;
-        </p>
-        <p className="text-xs text-[#D97746] font-bold mt-2 tracking-wide">{character.key_verse_ref}</p>
-      </div>
+      <CharacterBioSection character={character} />
 
       <div className="bg-[#FCF8F2] border-t border-[#2E4034]/8 px-5 py-3">
-        <p className="text-xs font-medium text-[#2E4034]/50">Come back tomorrow at 10:00 PM for the next mystery.</p>
+        <p className="text-xs font-medium text-[#2E4034]/50">Come back tomorrow at 8:00 PM for the next mystery.</p>
       </div>
     </div>
   )
@@ -355,24 +384,7 @@ function ActiveChallenge({
       {/* Biography after failure */}
       {showBio && !solved && (
         <div className="border-t border-[#2E4034]/8 animate-slide-up">
-          <div className="px-5 py-5 border-b border-[#2E4034]/8">
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D97746] mb-2">
-              {character.testament === 'OT' ? 'Old Testament' : 'New Testament'}
-            </p>
-            <div className="flex items-baseline gap-3 flex-wrap">
-              <span className="text-2xl font-black text-[#2E4034]">{character.name_en}</span>
-              <span className="text-lg text-[#2E4034]/50 font-bold" dir="rtl">{character.name_ar}</span>
-            </div>
-          </div>
-          <div className="px-5 py-5 border-b border-[#2E4034]/8">
-            <p className="text-sm font-medium text-[#2E4034]/85 leading-relaxed">{character.biography}</p>
-          </div>
-          <div className="px-5 py-5">
-            <p className="text-sm text-[#416047] font-bold italic leading-relaxed">
-              &ldquo;{character.key_verse}&rdquo;
-            </p>
-            <p className="text-xs text-[#D97746] font-bold mt-2">{character.key_verse_ref}</p>
-          </div>
+          <CharacterBioSection character={character} />
         </div>
       )}
     </div>
