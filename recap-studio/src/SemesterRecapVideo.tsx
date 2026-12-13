@@ -268,6 +268,96 @@ const ReelScene: React.FC<{
     );
   }
 
+  if (slide.kind === 'stats') {
+    const zoom = interpolate(frame, [0, durationInFrames], [1, 1.045], { extrapolateRight: 'clamp' });
+    const textOpacity = interpolate(frame, [6, 22], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    const rows = [
+      { value: slide.stats.meetingsCount, label: 'Meetings together' },
+      { value: slide.stats.versesSent, label: 'Bible verses sent' },
+      { value: slide.stats.giftsSent, label: 'Gifts sent' },
+      { value: slide.stats.memberCount, label: 'Members' },
+    ].filter(r => r.value > 0);
+
+    return (
+      <AbsoluteFill style={{ opacity, backgroundColor: '#080908' }}>
+        {slide.photoUrl && (
+          <Img
+            src={slide.photoUrl}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              transform: `scale(${zoom})`,
+            }}
+          />
+        )}
+        <AbsoluteFill style={{ backgroundColor: 'rgba(8, 10, 9, 0.78)' }} />
+        <AbsoluteFill
+          style={{
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: isPortrait ? '80px 72px' : '70px 140px',
+            opacity: textOpacity,
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: isPortrait ? 840 : 680 }}>
+            <div
+              style={{
+                fontSize: isPortrait ? 20 : 15,
+                letterSpacing: '0.28em',
+                textTransform: 'uppercase',
+                fontWeight: 600,
+                color: 'rgba(255,255,255,0.55)',
+                marginBottom: 28,
+              }}
+            >
+              {slide.seasonTitle}
+            </div>
+            <div style={{ borderTop: '1px solid rgba(255,255,255,0.16)' }}>
+              {rows.map(row => (
+                <div
+                  key={row.label}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    justifyContent: 'space-between',
+                    padding: isPortrait ? '28px 0' : '22px 0',
+                    borderBottom: '1px solid rgba(255,255,255,0.16)',
+                    gap: 32,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily: 'Georgia, serif',
+                      fontSize: isPortrait ? 60 : 52,
+                      fontWeight: 700,
+                      color: '#FFFFFF',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {row.value.toLocaleString()}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: isPortrait ? 28 : 22,
+                      color: 'rgba(255,255,255,0.78)',
+                      fontWeight: 400,
+                    }}
+                  >
+                    {row.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
+
   // Closing
   const zoom = interpolate(frame, [0, durationInFrames], [1, 1.045], { extrapolateRight: 'clamp' });
   const textOpacity = interpolate(frame, [8, 28], [0, 1], {

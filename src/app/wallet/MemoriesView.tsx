@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { X, ChevronLeft, ChevronRight, Images, Folder, Calendar, Film } from 'lucide-react'
 import RecapPlayerModal from '@/components/RecapPlayerModal'
+import type { RecapStats } from '@/lib/semesterRecap'
 
 interface Photo {
   id: string
@@ -21,9 +22,10 @@ interface Album {
 
 interface MemoriesViewProps {
   albums: Album[]
+  recapStats?: Partial<RecapStats>
 }
 
-export default function MemoriesView({ albums }: MemoriesViewProps) {
+export default function MemoriesView({ albums, recapStats }: MemoriesViewProps) {
   // history of album IDs: [] = root (e.g. Fall 2026, Spring 2026)
   const [history, setHistory] = useState<string[]>([])
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
@@ -366,6 +368,7 @@ export default function MemoriesView({ albums }: MemoriesViewProps) {
         <RecapPlayerModal
           seasonAlbum={recapAlbum}
           allAlbums={albums}
+          stats={recapStats}
           onClose={() => setRecapAlbum(null)}
         />
       )}

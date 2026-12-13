@@ -10,6 +10,7 @@ import {
   type RecapAlbum,
   type RecapMode,
   type RecapSlide,
+  type RecapStats,
 } from '@/lib/semesterRecap';
 import { RecapAudioController } from '@/lib/recapAudio';
 import {
@@ -21,6 +22,7 @@ import {
 interface RecapPlayerModalProps {
   seasonAlbum: RecapAlbum;
   allAlbums: RecapAlbum[];
+  stats?: Partial<RecapStats>;
   allowVideoExport?: boolean;
   onClose: () => void;
 }
@@ -35,13 +37,14 @@ const MOTION_CLASSES = [
 export default function RecapPlayerModal({
   seasonAlbum,
   allAlbums,
+  stats,
   allowVideoExport = true,
   onClose,
 }: RecapPlayerModalProps) {
   const [mode, setMode] = useState<RecapMode>('highlights');
   const storyboard = useMemo(
-    () => buildSemesterRecap({ seasonAlbum, allAlbums, mode }),
-    [seasonAlbum, allAlbums, mode]
+    () => buildSemesterRecap({ seasonAlbum, allAlbums, stats, mode }),
+    [seasonAlbum, allAlbums, stats, mode]
   );
 
   const [slideIdx, setSlideIdx] = useState(0);
@@ -508,6 +511,45 @@ function ReelSlideView({ slide }: { slide: RecapSlide }) {
             </div>
           </>
         )}
+      </div>
+    );
+  }
+
+  if (slide.kind === 'stats') {
+    const rows = [
+      { value: slide.stats.meetingsCount, label: 'Meetings together' },
+      { value: slide.stats.versesSent, label: 'Bible verses sent' },
+      { value: slide.stats.giftsSent, label: 'Gifts sent' },
+      { value: slide.stats.memberCount, label: 'Members' },
+    ].filter(r => r.value > 0);
+
+    return (
+      <div className="relative w-full h-full flex items-center justify-center">
+        {slide.photoUrl && (
+          <img
+            src={slide.photoUrl}
+            alt=""
+            className="absolute inset-0 w-full h-full object-cover animate-[reelZoomIn_4.5s_ease-out_forwards]"
+          />
+        )}
+        <div className="absolute inset-0 bg-black/78" />
+        <div className="relative z-10 w-full max-w-md px-8">
+          <p className="text-[11px] uppercase tracking-[0.28em] text-white/55 font-semibold mb-6">
+            {slide.seasonTitle}
+          </p>
+          <div className="divide-y divide-white/15 border-y border-white/15">
+            {rows.map(row => (
+              <div key={row.label} className="flex items-baseline justify-between py-4 gap-6">
+                <span className="text-3xl sm:text-4xl font-serif font-bold text-white tabular-nums">
+                  {row.value.toLocaleString()}
+                </span>
+                <span className="text-sm sm:text-base text-white/75 font-normal text-right">
+                  {row.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

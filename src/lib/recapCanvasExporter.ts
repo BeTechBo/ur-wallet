@@ -242,6 +242,69 @@ function renderSlideToCanvas(
     return;
   }
 
+  if (slide.kind === 'stats') {
+    const img = slide.photoUrl ? images.get(slide.photoUrl) || null : null;
+    if (img) {
+      drawReelPhoto(ctx, img, w, h, 1 + k * 0.04, 0, 0);
+    } else {
+      ctx.fillStyle = '#0B0E0C';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    ctx.fillStyle = 'rgba(8, 10, 9, 0.78)';
+    ctx.fillRect(0, 0, w, h);
+
+    const rows = [
+      { value: slide.stats.meetingsCount, label: 'Meetings together' },
+      { value: slide.stats.versesSent, label: 'Bible verses sent' },
+      { value: slide.stats.giftsSent, label: 'Gifts sent' },
+      { value: slide.stats.memberCount, label: 'Members' },
+    ].filter(r => r.value > 0);
+
+    ctx.save();
+    ctx.globalAlpha = easeOutCubic(Math.min(1, p / 0.3));
+    const colW = isPortrait ? w * 0.78 : 540;
+    const leftX = (w - colW) / 2;
+    const rightX = leftX + colW;
+    const rowH = isPortrait ? 84 : 74;
+    const totalH = rows.length * rowH;
+    let y = (h - totalH) / 2;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.font = `600 ${isPortrait ? 16 : 13}px system-ui, sans-serif`;
+    ctx.fillText(slide.seasonTitle.toUpperCase(), leftX, y - 24);
+
+    // Top hairline
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(leftX, y);
+    ctx.lineTo(rightX, y);
+    ctx.stroke();
+
+    for (const row of rows) {
+      const textY = y + rowH * 0.62;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${isPortrait ? 44 : 40}px Georgia, serif`;
+      ctx.fillText(row.value.toLocaleString(), leftX, textY);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+      ctx.font = `400 ${isPortrait ? 22 : 19}px system-ui, sans-serif`;
+      ctx.fillText(row.label, rightX, textY - 4);
+
+      y += rowH;
+      ctx.beginPath();
+      ctx.moveTo(leftX, y);
+      ctx.lineTo(rightX, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
   // Closing
   const img = slide.photoUrl ? images.get(slide.photoUrl) || null : null;
   if (img) {

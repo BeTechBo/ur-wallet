@@ -26,10 +26,15 @@ async function main() {
   }
 
   const supabase = createClient(url, serviceKey);
-  const albumsRes = await supabase
-    .from('memory_albums')
-    .select('id, parent_id, title, description, event_date, cover_url, memory_photos(id, url)')
-    .order('event_date', { ascending: true });
+  const [albumsRes, membersRes, versesRes, giftsRes] = await Promise.all([
+    supabase
+      .from('memory_albums')
+      .select('id, parent_id, title, description, event_date, cover_url, memory_photos(id, url)')
+      .order('event_date', { ascending: true }),
+    supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'user'),
+    supabase.from('verses').select('id', { count: 'exact', head: true }),
+    supabase.from('gifts').select('id', { count: 'exact', head: true }),
+  ]);
 
   if (albumsRes.error) throw new Error(`Failed loading albums: ${albumsRes.error.message}`);
 
@@ -48,6 +53,11 @@ async function main() {
     seasonAlbum,
     allAlbums: albums,
     mode: modeArg,
+    stats: {
+      versesSent: versesRes.count || 0,
+      giftsSent: giftsRes.count || 0,
+      memberCount: membersRes.count || 0,
+    },
   });
 
   const publicDir = path.join(studioDir, 'public');
