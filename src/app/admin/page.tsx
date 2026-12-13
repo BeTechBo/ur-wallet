@@ -6,7 +6,6 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { calculateRankTrends } from '@/lib/rankTrends';
 import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
-import type { RecapStats } from '@/lib/semesterRecap';
 import AwardForm from './AwardForm';
 import AdminSchedule from './AdminSchedule';
 import MemoriesAdmin from './MemoriesAdmin';
@@ -152,17 +151,6 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
   const usersWithLeaderboard = new Set(leaderboardLogs.map(v => v.user_id));
   const receivedLeaderboardUsers = (users || []).filter(u => usersWithLeaderboard.has(u.id));
   const pendingLeaderboardUsers = (users || []).filter(u => !usersWithLeaderboard.has(u.id));
-
-  const [{ count: adminVersesCount }, { count: adminGiftsCount }] = await Promise.all([
-    adminClient.from('verses').select('id', { count: 'exact', head: true }).then(r => r, () => ({ count: 0 })),
-    adminClient.from('gifts').select('id', { count: 'exact', head: true }).then(r => r, () => ({ count: 0 })),
-  ]);
-  const adminRecapStats: Partial<RecapStats> = {
-    memberCount: users?.length || 0,
-    versesCount: adminVersesCount || 0,
-    giftsCount: adminGiftsCount || 0,
-    challengeSolvesCount: usedChallenges.reduce((sum, c) => sum + c.solver_count, 0),
-  };
 
   // Secret Santa data (supports multiple independent groups + offline guest players)
   let santaTableReady = true;
@@ -851,7 +839,7 @@ export default async function AdminDashboard(props: { searchParams?: Promise<{ e
 
       {/* Memories Management */}
       <div className="mt-8">
-        <MemoriesAdmin initialAlbums={memoryAlbums} recapStats={adminRecapStats} />
+        <MemoriesAdmin initialAlbums={memoryAlbums} />
       </div>
 
       {/* Daily Bible Challenge Management */}

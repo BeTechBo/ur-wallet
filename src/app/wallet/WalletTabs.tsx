@@ -16,7 +16,6 @@ import SecretSantaView, { type SecretSantaInfo } from './SecretSantaView';
 import { PACKAGES } from '@/lib/packages';
 import type { RankTrendItem } from '@/lib/rankTrends';
 import type { BibleCharacter } from '@/data/bible-characters';
-import type { RecapStats } from '@/lib/semesterRecap';
 
 export type Tx = { points_added: number; event_name: string; created_at: string };
 export type Verse = { verse_text: string; reference: string };
@@ -53,7 +52,6 @@ interface WalletTabsProps {
   collectedPackages: Record<string, number>;
   verses: Verse[];
   memoryAlbums: MemoryAlbum[];
-  recapStats?: Partial<RecapStats>;
   events: any[];
   todayChallenge: Challenge;
   challengeCharacter: BibleCharacter | null;
@@ -96,7 +94,7 @@ export default function WalletTabs({
   userId, email, fullName, profile,
   totalCoins, hideRank = false, myRank, rankStrokeColor, myTrend,
   txs, collectedPackages, verses,
-  memoryAlbums, recapStats, events,
+  memoryAlbums, events,
   todayChallenge, challengeCharacter, userSubmission, submissionsCount,
   giftBudgetRemaining, giftBudgetTotal, giftableMembers, sentGifts, receivedGifts,
   secretSanta,
@@ -369,7 +367,7 @@ export default function WalletTabs({
             <Images className="w-5 h-5 text-secondary" />
             <h2 className="font-bold text-xl text-foreground">Memories</h2>
           </div>
-          <MemoriesView albums={memoryAlbums} recapStats={recapStats} />
+          <MemoriesView albums={memoryAlbums} />
         </div>
       )}
 

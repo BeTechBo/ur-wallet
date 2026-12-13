@@ -4,7 +4,6 @@ import { useState, useRef } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { Plus, Upload, Trash2, FolderOpen, X, Loader2, Camera, ChevronRight, FolderPlus, Film } from 'lucide-react'
 import RecapPlayerModal from '@/components/RecapPlayerModal'
-import type { RecapStats } from '@/lib/semesterRecap'
 
 interface Photo {
   id: string
@@ -23,10 +22,9 @@ interface Album {
 
 interface MemoriesAdminProps {
   initialAlbums: Album[]
-  recapStats?: Partial<RecapStats>
 }
 
-export default function MemoriesAdmin({ initialAlbums, recapStats }: MemoriesAdminProps) {
+export default function MemoriesAdmin({ initialAlbums }: MemoriesAdminProps) {
   const supabase = createClient()
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
   const [recapAlbum, setRecapAlbum] = useState<Album | null>(null)
@@ -606,7 +604,6 @@ export default function MemoriesAdmin({ initialAlbums, recapStats }: MemoriesAdm
         <RecapPlayerModal
           seasonAlbum={recapAlbum}
           allAlbums={albums}
-          stats={recapStats}
           onClose={() => setRecapAlbum(null)}
         />
       )}

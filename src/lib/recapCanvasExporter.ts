@@ -47,11 +47,7 @@ function pickSupportedMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
   return { mimeType: '', ext: 'webm' };
 }
 
-function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.trim().split(/\s+/);
   const lines: string[] = [];
   let current = '';
@@ -113,99 +109,52 @@ function drawImageCover(
   ctx.drawImage(img, dx, dy, drawW, drawH);
 }
 
-function drawFramedPhoto(
+/**
+ * Draws full-bleed edge-to-edge photography when orientations are compatible,
+ * or crisp full-height photo over a blurred ambient version when mismatched
+ * (zero ugly black boxes or decorative template borders).
+ */
+function drawReelPhoto(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
-  boxX: number,
-  boxY: number,
-  boxW: number,
-  boxH: number,
-  zoom: number,
-  panX: number,
-  panY: number,
-  radius = 22
-) {
-  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
-  const boxRatio = boxW / Math.max(1, boxH);
-
-  // Fit inside box cleanly without cropping faces
-  let frameW = boxW;
-  let frameH = boxH;
-  if (imgRatio > boxRatio) {
-    frameW = boxW;
-    frameH = boxW / imgRatio;
-  } else {
-    frameH = boxH;
-    frameW = boxH * imgRatio;
-  }
-  const fx = boxX + (boxW - frameW) / 2;
-  const fy = boxY + (boxH - frameH) / 2;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 32;
-  ctx.shadowOffsetY = 12;
-  drawRoundedRect(ctx, fx, fy, frameW, frameH, radius);
-  ctx.fillStyle = '#18221B';
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  drawRoundedRect(ctx, fx, fy, frameW, frameH, radius);
-  ctx.clip();
-  drawImageCover(ctx, img, fx, fy, frameW, frameH, zoom, panX, panY);
-  ctx.restore();
-
-  ctx.save();
-  drawRoundedRect(ctx, fx, fy, frameW, frameH, radius);
-  ctx.strokeStyle = 'rgba(252, 248, 242, 0.25)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawWarmBackground(
-  ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  bgImg?: HTMLImageElement | null,
-  blurOpacity = 0.28
+  zoom: number,
+  panX: number,
+  panY: number
 ) {
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#18241C');
-  grad.addColorStop(0.5, '#24352A');
-  grad.addColorStop(1, '#141E17');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = '#090B0A';
   ctx.fillRect(0, 0, w, h);
 
-  if (bgImg) {
-    ctx.save();
-    ctx.globalAlpha = blurOpacity;
-    ctx.filter = 'blur(28px)';
-    drawImageCover(ctx, bgImg, -40, -40, w + 80, h + 80, 1.08);
-    ctx.restore();
+  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const frameRatio = w / Math.max(1, h);
+  const mismatch = Math.max(imgRatio / frameRatio, frameRatio / imgRatio);
+
+  if (mismatch <= 1.65) {
+    drawImageCover(ctx, img, 0, 0, w, h, zoom, panX, panY);
+    return;
   }
 
-  // Soft warm terracotta radial vignette
-  const glow = ctx.createRadialGradient(w * 0.5, h * 0.35, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-  glow.addColorStop(0, 'rgba(217, 119, 70, 0.14)');
-  glow.addColorStop(0.65, 'rgba(20, 30, 23, 0.35)');
-  glow.addColorStop(1, 'rgba(10, 16, 12, 0.78)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-}
-
-function drawCopticCross(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string) {
+  // Blurred full-bleed backdrop
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(2, size * 0.12);
-  ctx.lineCap = 'round';
+  ctx.filter = 'blur(36px) brightness(0.45)';
+  drawImageCover(ctx, img, -40, -40, w + 80, h + 80, 1.12);
+  ctx.restore();
+
+  // Sharp foreground centered cleanly without cropping subjects
+  let drawW = w;
+  let drawH = w / imgRatio;
+  if (drawH > h) {
+    drawH = h;
+    drawW = h * imgRatio;
+  }
+  const fx = (w - drawW) / 2;
+  const fy = (h - drawH) / 2;
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(cx, cy - size / 2);
-  ctx.lineTo(cx, cy + size / 2);
-  ctx.moveTo(cx - size * 0.38, cy - size * 0.08);
-  ctx.lineTo(cx + size * 0.38, cy - size * 0.08);
-  ctx.stroke();
+  ctx.rect(fx, fy, drawW, drawH);
+  ctx.clip();
+  drawImageCover(ctx, img, fx, fy, drawW, drawH, zoom, panX, panY);
   ctx.restore();
 }
 
@@ -219,327 +168,126 @@ function renderSlideToCanvas(
 ) {
   const isPortrait = h > w;
   const p = Math.min(1, Math.max(0, progress));
-  const enter = easeOutCubic(Math.min(1, p / 0.25));
+  const k = easeInOutQuad(p);
 
-  if (slide.kind === 'intro') {
-    const heroImg = slide.heroUrl ? images.get(slide.heroUrl) || null : null;
-    drawWarmBackground(ctx, w, h, heroImg, 0.35);
-
-    ctx.save();
-    ctx.globalAlpha = enter;
-    const centerY = h * 0.5;
-    drawCopticCross(ctx, w / 2, centerY - (isPortrait ? 230 : 145), isPortrait ? 44 : 36, '#D97746');
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#D97746';
-    ctx.font = `800 ${isPortrait ? 22 : 18}px system-ui, sans-serif`;
-    ctx.fillText('THE UPPER ROOM FAMILY', w / 2, centerY - (isPortrait ? 165 : 95));
-
-    ctx.fillStyle = '#FCF8F2';
-    ctx.font = `900 ${isPortrait ? 68 : 64}px system-ui, sans-serif`;
-    ctx.fillText(slide.seasonTitle, w / 2, centerY - (isPortrait ? 85 : 22));
-
-    ctx.fillStyle = 'rgba(252, 248, 242, 0.78)';
-    ctx.font = `600 ${isPortrait ? 26 : 22}px system-ui, sans-serif`;
-    ctx.fillText(slide.subtitle, w / 2, centerY - (isPortrait ? 30 : -26));
-
-    // English verse
-    ctx.fillStyle = 'rgba(252, 248, 242, 0.9)';
-    ctx.font = `italic 600 ${isPortrait ? 24 : 20}px Georgia, serif`;
-    const enLines = wrapText(ctx, `"${slide.verseEn}"`, w * (isPortrait ? 0.82 : 0.68));
-    let vy = centerY + (isPortrait ? 45 : 75);
-    for (const line of enLines) {
-      ctx.fillText(line, w / 2, vy);
-      vy += isPortrait ? 34 : 28;
-    }
-
-    // Arabic verse
-    ctx.save();
-    ctx.direction = 'rtl';
-    ctx.fillStyle = '#F3C7A4';
-    ctx.font = `700 ${isPortrait ? 25 : 22}px system-ui, sans-serif`;
-    const arLines = wrapText(ctx, `«${slide.verseAr}»`, w * (isPortrait ? 0.82 : 0.68));
-    vy += 12;
-    for (const line of arLines) {
-      ctx.fillText(line, w / 2, vy);
-      vy += isPortrait ? 36 : 30;
-    }
-    ctx.restore();
-
-    ctx.fillStyle = 'rgba(217, 119, 70, 0.95)';
-    ctx.font = `700 ${isPortrait ? 20 : 16}px system-ui, sans-serif`;
-    ctx.fillText(`${slide.refEn}  •  ${slide.refAr}`, w / 2, vy + 18);
-    ctx.restore();
-    return;
-  }
-
-  if (slide.kind === 'chapter') {
-    const coverImg = slide.coverUrl ? images.get(slide.coverUrl) || null : null;
-    drawWarmBackground(ctx, w, h, coverImg, 0.42);
-
-    ctx.save();
-    ctx.globalAlpha = enter;
-    ctx.textAlign = 'center';
-
-    const pillW = isPortrait ? 250 : 210;
-    const pillH = 38;
-    const pillX = w / 2 - pillW / 2;
-    const pillY = h * 0.5 - (isPortrait ? 135 : 105);
-    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 999);
-    ctx.fillStyle = 'rgba(217, 119, 70, 0.22)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(217, 119, 70, 0.7)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = '#F3C7A4';
-    ctx.font = `800 ${isPortrait ? 16 : 14}px system-ui, sans-serif`;
-    ctx.fillText(
-      `CHAPTER ${String(slide.chapterNumber).padStart(2, '0')} OF ${String(slide.totalChapters).padStart(2, '0')}`,
-      w / 2,
-      pillY + 24
-    );
-
-    ctx.fillStyle = '#FCF8F2';
-    ctx.font = `900 ${isPortrait ? 48 : 46}px system-ui, sans-serif`;
-    const titleLines = wrapText(ctx, slide.title, w * 0.82);
-    let ty = h * 0.5 - ((titleLines.length - 1) * (isPortrait ? 28 : 26));
-    for (const line of titleLines) {
-      ctx.fillText(line, w / 2, ty);
-      ty += isPortrait ? 58 : 54;
-    }
-
-    ctx.fillStyle = 'rgba(252, 248, 242, 0.75)';
-    ctx.font = `600 ${isPortrait ? 24 : 20}px system-ui, sans-serif`;
-    ctx.fillText(slide.dateLabel, w / 2, ty + 10);
-
-    if (slide.description) {
-      ctx.fillStyle = 'rgba(252, 248, 242, 0.65)';
-      ctx.font = `500 ${isPortrait ? 20 : 18}px system-ui, sans-serif`;
-      const descLines = wrapText(ctx, slide.description, w * 0.72);
-      let dy = ty + 48;
-      for (const line of descLines.slice(0, 2)) {
-        ctx.fillText(line, w / 2, dy);
-        dy += 26;
-      }
-    }
-    ctx.restore();
-    return;
-  }
-
-  if (slide.kind === 'photo') {
-    const img = images.get(slide.photoUrl) || null;
-    drawWarmBackground(ctx, w, h, img, 0.34);
-
-    const padX = isPortrait ? 44 : 84;
-    const topPad = isPortrait ? 120 : 48;
-    const bottomReserve = isPortrait ? 200 : 120;
-    const boxW = w - padX * 2;
-    const boxH = h - topPad - bottomReserve;
-
+  if (slide.kind === 'opening') {
+    const img = slide.photoUrl ? images.get(slide.photoUrl) || null : null;
     if (img) {
-      const k = easeInOutQuad(p);
-      const zoom = 1 + k * 0.065;
-      const panDirections = [
-        [k * 16 - 8, k * 8 - 4],
-        [-k * 16 + 8, k * 8 - 4],
-        [0, k * 14 - 7],
-        [k * 12 - 6, -k * 10 + 5],
-      ];
-      const [panX, panY] = panDirections[slide.motionVariant % 4];
-      drawFramedPhoto(ctx, img, padX, topPad, boxW, boxH, zoom, panX, panY, 24);
-    }
-
-    // Bottom caption bar
-    ctx.save();
-    ctx.globalAlpha = enter;
-    ctx.textAlign = 'left';
-    const captionY = h - (isPortrait ? 118 : 66);
-    ctx.fillStyle = '#D97746';
-    ctx.font = `800 ${isPortrait ? 16 : 13}px system-ui, sans-serif`;
-    ctx.fillText(
-      `CHAPTER ${String(slide.chapterNumber).padStart(2, '0')}  •  ${slide.dateLabel.toUpperCase()}`,
-      padX,
-      captionY
-    );
-    ctx.fillStyle = '#FCF8F2';
-    ctx.font = `800 ${isPortrait ? 30 : 26}px system-ui, sans-serif`;
-    ctx.fillText(slide.albumTitle, padX, captionY + (isPortrait ? 38 : 32));
-    ctx.restore();
-    return;
-  }
-
-  if (slide.kind === 'diptych') {
-    const imgA = images.get(slide.photoUrls[0]) || null;
-    const imgB = images.get(slide.photoUrls[1]) || null;
-    drawWarmBackground(ctx, w, h, imgA || imgB, 0.32);
-
-    const padX = isPortrait ? 44 : 72;
-    const topPad = isPortrait ? 110 : 54;
-    const bottomReserve = isPortrait ? 190 : 120;
-    const gap = isPortrait ? 24 : 30;
-    const availW = w - padX * 2;
-    const availH = h - topPad - bottomReserve;
-
-    const k = easeInOutQuad(p);
-    if (isPortrait) {
-      const slotH = (availH - gap) / 2;
-      if (imgA) drawFramedPhoto(ctx, imgA, padX, topPad, availW, slotH, 1 + k * 0.05, -6 + k * 12, 0, 20);
-      if (imgB) drawFramedPhoto(ctx, imgB, padX, topPad + slotH + gap, availW, slotH, 1 + k * 0.05, 6 - k * 12, 0, 20);
+      drawReelPhoto(ctx, img, w, h, 1.06 - k * 0.05, 0, 0);
     } else {
-      const slotW = (availW - gap) / 2;
-      if (imgA) drawFramedPhoto(ctx, imgA, padX, topPad, slotW, availH, 1 + k * 0.05, 0, -6 + k * 12, 20);
-      if (imgB) drawFramedPhoto(ctx, imgB, padX + slotW + gap, topPad, slotW, availH, 1 + k * 0.05, 0, 6 - k * 12, 20);
+      ctx.fillStyle = '#0B0E0C';
+      ctx.fillRect(0, 0, w, h);
     }
 
-    ctx.save();
-    ctx.globalAlpha = enter;
-    ctx.textAlign = 'left';
-    const captionY = h - (isPortrait ? 110 : 64);
-    ctx.fillStyle = '#D97746';
-    ctx.font = `800 ${isPortrait ? 16 : 13}px system-ui, sans-serif`;
-    ctx.fillText(
-      `CHAPTER ${String(slide.chapterNumber).padStart(2, '0')}  •  ${slide.dateLabel.toUpperCase()}`,
-      padX,
-      captionY
-    );
-    ctx.fillStyle = '#FCF8F2';
-    ctx.font = `800 ${isPortrait ? 30 : 26}px system-ui, sans-serif`;
-    ctx.fillText(slide.albumTitle, padX, captionY + (isPortrait ? 38 : 32));
-    ctx.restore();
-    return;
-  }
+    ctx.fillStyle = 'rgba(10, 12, 11, 0.56)';
+    ctx.fillRect(0, 0, w, h);
 
-  if (slide.kind === 'stats') {
-    drawWarmBackground(ctx, w, h, null, 0);
-    const countFactor = easeOutCubic(Math.min(1, p / 0.55));
     ctx.save();
-    ctx.globalAlpha = enter;
+    ctx.globalAlpha = easeOutCubic(Math.min(1, p / 0.35));
     ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.font = `600 ${isPortrait ? 18 : 15}px system-ui, sans-serif`;
+    ctx.fillText('THE UPPER ROOM', w / 2, h / 2 - (isPortrait ? 44 : 38));
 
-    ctx.fillStyle = '#D97746';
-    ctx.font = `800 ${isPortrait ? 18 : 15}px system-ui, sans-serif`;
-    ctx.fillText(`${slide.seasonTitle.toUpperCase()} IN NUMBERS`, w / 2, isPortrait ? 140 : 88);
-
-    ctx.fillStyle = '#FCF8F2';
-    ctx.font = `900 ${isPortrait ? 44 : 42}px system-ui, sans-serif`;
-    ctx.fillText('Together as One Family', w / 2, isPortrait ? 195 : 136);
-
-    const items = [
-      { value: slide.stats.gatheringsCount, label: 'Gatherings' },
-      { value: slide.stats.photosCount, label: 'Captured Memories' },
-      { value: slide.stats.memberCount, label: 'Family Members' },
-      { value: slide.stats.versesCount, label: 'Verses Shared' },
-      { value: slide.stats.giftsCount, label: 'Gifts of Love' },
-      { value: slide.stats.challengeSolvesCount, label: 'Quests Solved' },
-    ].filter(item => item.value > 0);
-
-    const cols = isPortrait ? 2 : 3;
-    const rows = Math.ceil(items.length / cols);
-    const gridPadX = isPortrait ? 52 : 120;
-    const gap = isPortrait ? 18 : 24;
-    const cardW = (w - gridPadX * 2 - gap * (cols - 1)) / cols;
-    const cardH = isPortrait ? 165 : 135;
-    const startY = isPortrait ? 255 : 185;
-
-    items.forEach((item, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const cx = gridPadX + col * (cardW + gap);
-      const cy = startY + row * (cardH + gap);
-
-      drawRoundedRect(ctx, cx, cy, cardW, cardH, 20);
-      ctx.fillStyle = 'rgba(252, 248, 242, 0.08)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(252, 248, 242, 0.16)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      const animatedNum = Math.round(item.value * countFactor).toLocaleString();
-      ctx.fillStyle = '#F3C7A4';
-      ctx.font = `900 ${isPortrait ? 46 : 44}px system-ui, sans-serif`;
-      ctx.fillText(animatedNum, cx + cardW / 2, cy + (isPortrait ? 78 : 68));
-
-      ctx.fillStyle = 'rgba(252, 248, 242, 0.78)';
-      ctx.font = `700 ${isPortrait ? 18 : 16}px system-ui, sans-serif`;
-      ctx.fillText(item.label, cx + cardW / 2, cy + (isPortrait ? 118 : 102));
-    });
-
-    const verseY = startY + rows * (cardH + gap) + (isPortrait ? 52 : 36);
-    ctx.fillStyle = 'rgba(252, 248, 242, 0.88)';
-    ctx.font = `italic 600 ${isPortrait ? 22 : 18}px Georgia, serif`;
-    const enLines = wrapText(ctx, `"${slide.verseEn}"`, w * 0.8);
-    let vy = verseY;
-    for (const line of enLines) {
-      ctx.fillText(line, w / 2, vy);
-      vy += 28;
-    }
-
-    ctx.save();
-    ctx.direction = 'rtl';
-    ctx.fillStyle = '#F3C7A4';
-    ctx.font = `700 ${isPortrait ? 23 : 20}px system-ui, sans-serif`;
-    ctx.fillText(`«${slide.verseAr}»`, w / 2, vy + 14);
-    ctx.restore();
-
-    ctx.fillStyle = 'rgba(217, 119, 70, 0.95)';
-    ctx.font = `700 ${isPortrait ? 17 : 15}px system-ui, sans-serif`;
-    ctx.fillText(`${slide.refEn}  •  ${slide.refAr}`, w / 2, vy + 48);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${isPortrait ? 66 : 64}px Georgia, serif`;
+    ctx.fillText(slide.seasonTitle, w / 2, h / 2 + (isPortrait ? 26 : 24));
     ctx.restore();
     return;
   }
 
-  // Outro
-  drawWarmBackground(ctx, w, h, null, 0);
+  if (slide.kind === 'shot') {
+    const img = images.get(slide.photoUrl) || null;
+    if (img) {
+      const zoom = 1 + k * 0.055;
+      const panMap = [
+        [k * 16 - 8, 0],
+        [-k * 16 + 8, 0],
+        [0, k * 12 - 6],
+        [k * 10 - 5, -k * 8 + 4],
+      ];
+      const [panX, panY] = panMap[slide.motionVariant % 4];
+      drawReelPhoto(ctx, img, w, h, zoom, panX, panY);
+    } else {
+      ctx.fillStyle = '#090B0A';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Subtle film vignette at bottom edge when labeling a new gathering
+    if (slide.eventLabel) {
+      const grad = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0.72)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+
+      const labelAlpha = easeOutCubic(Math.min(1, p / 0.25)) * (p > 0.8 ? 1 - (p - 0.8) / 0.2 : 1);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, labelAlpha);
+      ctx.textAlign = 'left';
+      const padX = isPortrait ? 44 : 60;
+      const baseY = h - (isPortrait ? 78 : 54);
+
+      if (slide.dateLabel) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.font = `600 ${isPortrait ? 18 : 14}px system-ui, sans-serif`;
+        ctx.fillText(slide.dateLabel.toUpperCase(), padX, baseY - (isPortrait ? 38 : 32));
+      }
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${isPortrait ? 34 : 30}px Georgia, serif`;
+      ctx.fillText(slide.eventLabel, padX, baseY);
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Closing
+  const img = slide.photoUrl ? images.get(slide.photoUrl) || null : null;
+  if (img) {
+    drawReelPhoto(ctx, img, w, h, 1 + k * 0.04, 0, 0);
+  } else {
+    ctx.fillStyle = '#0B0E0C';
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  ctx.fillStyle = 'rgba(8, 10, 9, 0.72)';
+  ctx.fillRect(0, 0, w, h);
+
   const logoImg = images.get(slide.logoUrl) || null;
   ctx.save();
-  ctx.globalAlpha = enter;
+  ctx.globalAlpha = easeOutCubic(Math.min(1, p / 0.35));
   ctx.textAlign = 'center';
-
   const cy = h * 0.5;
+
   if (logoImg) {
-    const logoSize = isPortrait ? 132 : 112;
+    const size = isPortrait ? 104 : 88;
     ctx.save();
-    drawRoundedRect(ctx, w / 2 - logoSize / 2, cy - (isPortrait ? 250 : 185), logoSize, logoSize, 26);
+    drawRoundedRect(ctx, w / 2 - size / 2, cy - (isPortrait ? 200 : 155), size, size, 22);
     ctx.clip();
-    drawImageCover(ctx, logoImg, w / 2 - logoSize / 2, cy - (isPortrait ? 250 : 185), logoSize, logoSize, 1);
+    drawImageCover(ctx, logoImg, w / 2 - size / 2, cy - (isPortrait ? 200 : 155), size, size, 1);
     ctx.restore();
-  } else {
-    drawCopticCross(ctx, w / 2, cy - 150, 44, '#D97746');
   }
 
-  ctx.fillStyle = '#FCF8F2';
-  ctx.font = `900 ${isPortrait ? 40 : 42}px system-ui, sans-serif`;
-  const msgLines = wrapText(ctx, slide.messageEn, w * 0.8);
-  let my = cy - (isPortrait ? 65 : 22);
-  for (const line of msgLines) {
-    ctx.fillText(line, w / 2, my);
-    my += isPortrait ? 48 : 50;
-  }
-
-  ctx.save();
-  ctx.direction = 'rtl';
-  ctx.fillStyle = '#F3C7A4';
-  ctx.font = `800 ${isPortrait ? 32 : 30}px system-ui, sans-serif`;
-  ctx.fillText(slide.messageAr, w / 2, my + 10);
-  ctx.restore();
-
-  ctx.fillStyle = 'rgba(252, 248, 242, 0.72)';
-  ctx.font = `500 ${isPortrait ? 22 : 19}px system-ui, sans-serif`;
-  const blessLines = wrapText(ctx, slide.blessingEn, w * 0.78);
-  let by = my + 62;
-  for (const line of blessLines) {
-    ctx.fillText(line, w / 2, by);
-    by += 28;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `italic 600 ${isPortrait ? 26 : 22}px Georgia, serif`;
+  const enLines = wrapText(ctx, `"${slide.verseEn}"`, w * (isPortrait ? 0.8 : 0.66));
+  let vy = cy - (isPortrait ? 38 : 22);
+  for (const line of enLines) {
+    ctx.fillText(line, w / 2, vy);
+    vy += isPortrait ? 36 : 30;
   }
 
   ctx.save();
   ctx.direction = 'rtl';
-  ctx.fillStyle = 'rgba(243, 199, 164, 0.85)';
-  ctx.font = `600 ${isPortrait ? 22 : 19}px system-ui, sans-serif`;
-  ctx.fillText(slide.blessingAr, w / 2, by + 10);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.font = `600 ${isPortrait ? 26 : 22}px system-ui, sans-serif`;
+  ctx.fillText(`«${slide.verseAr}»`, w / 2, vy + 18);
   ctx.restore();
 
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.font = `600 ${isPortrait ? 17 : 14}px system-ui, sans-serif`;
+  ctx.fillText(`${slide.refEn}  •  The Upper Room · ${slide.seasonTitle}`, w / 2, vy + 68);
   ctx.restore();
 }
 
@@ -558,7 +306,6 @@ export async function exportRecapVideo(params: {
     throw new Error('Video recording is not supported in this browser. Try Chrome or Edge on desktop.');
   }
 
-  // 1. Preload all image URLs with CORS
   const images: LoadedImages = new Map();
   const urls = storyboard.photoUrls;
   for (let i = 0; i < urls.length; i++) {
@@ -566,13 +313,12 @@ export async function exportRecapVideo(params: {
     onProgress({
       phase: 'loading',
       percent: Math.round(((i + 1) / Math.max(1, urls.length)) * 18),
-      label: `Loading memories (${i + 1}/${urls.length})...`,
+      label: `Loading photos (${i + 1}/${urls.length})...`,
     });
     const img = await loadImageCors(urls[i]);
     if (img) images.set(urls[i], img);
   }
 
-  // 2. Setup offscreen canvas & Web Audio stream
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -595,7 +341,7 @@ export async function exportRecapVideo(params: {
   const { mimeType, ext } = pickSupportedMimeType();
   const recorder = new MediaRecorder(
     combinedStream,
-    mimeType ? { mimeType, videoBitsPerSecond: 4_500_000 } : { videoBitsPerSecond: 4_500_000 }
+    mimeType ? { mimeType, videoBitsPerSecond: 5_000_000 } : { videoBitsPerSecond: 5_000_000 }
   );
 
   const chunks: Blob[] = [];
@@ -603,7 +349,6 @@ export async function exportRecapVideo(params: {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
-  // Precompute cumulative slide intervals
   const timeline: Array<{ slide: RecapSlide; startMs: number; endMs: number }> = [];
   let cursor = 0;
   for (const slide of storyboard.slides) {
@@ -611,7 +356,7 @@ export async function exportRecapVideo(params: {
     cursor += slide.durationMs;
   }
   const totalMs = Math.max(1000, cursor);
-  const fadeMs = 500;
+  const fadeMs = 350;
 
   return new Promise<{ blob: Blob; filename: string }>((resolve, reject) => {
     let rafId = 0;
@@ -643,7 +388,7 @@ export async function exportRecapVideo(params: {
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
       const slug = storyboard.seasonAlbum.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       const ratioTag = aspectRatio === '9:16' ? 'vertical' : 'widescreen';
-      resolve({ blob, filename: `${slug}-recap-${ratioTag}.${ext}` });
+      resolve({ blob, filename: `${slug}-reel-${ratioTag}.${ext}` });
     };
 
     recorder.onerror = () => {
@@ -652,9 +397,7 @@ export async function exportRecapVideo(params: {
       reject(new Error('MediaRecorder encountered an error while encoding video.'));
     };
 
-    // Draw initial frame before starting recorder so frame 0 is crisp
     renderSlideToCanvas(ctx, timeline[0].slide, 0, width, height, images);
-
     recorder.start(250);
     audioCtrl.start(true).catch(() => {});
     const startedAt = performance.now();
@@ -671,7 +414,6 @@ export async function exportRecapVideo(params: {
 
       renderSlideToCanvas(ctx, current.slide, slideProgress, width, height, images);
 
-      // Soft crossfade out at end of slide into next slide
       const timeLeft = current.endMs - clamped;
       if (currentIdx < timeline.length - 1 && timeLeft < fadeMs) {
         const next = timeline[currentIdx + 1];
@@ -686,7 +428,7 @@ export async function exportRecapVideo(params: {
       onProgress({
         phase: 'recording',
         percent: Math.min(98, recPct),
-        label: `Recording recap (${Math.round(clamped / 1000)}s / ${Math.round(totalMs / 1000)}s)...`,
+        label: `Recording reel (${Math.round(clamped / 1000)}s / ${Math.round(totalMs / 1000)}s)...`,
       });
 
       if (elapsed >= totalMs) {

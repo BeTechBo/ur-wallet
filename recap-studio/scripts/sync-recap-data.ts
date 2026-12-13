@@ -26,13 +26,10 @@ async function main() {
   }
 
   const supabase = createClient(url, serviceKey);
-  const [albumsRes, membersRes, versesRes, giftsRes, challengeRes] = await Promise.all([
-    supabase.from('memory_albums').select('id, parent_id, title, description, event_date, cover_url, memory_photos(id, url)').order('event_date', { ascending: true }),
-    supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'user'),
-    supabase.from('verses').select('id', { count: 'exact', head: true }),
-    supabase.from('gifts').select('id', { count: 'exact', head: true }),
-    supabase.from('challenge_submissions').select('id', { count: 'exact', head: true }),
-  ]);
+  const albumsRes = await supabase
+    .from('memory_albums')
+    .select('id, parent_id, title, description, event_date, cover_url, memory_photos(id, url)')
+    .order('event_date', { ascending: true });
 
   if (albumsRes.error) throw new Error(`Failed loading albums: ${albumsRes.error.message}`);
 
@@ -51,15 +48,8 @@ async function main() {
     seasonAlbum,
     allAlbums: albums,
     mode: modeArg,
-    stats: {
-      memberCount: membersRes.count || 0,
-      versesCount: versesRes.count || 0,
-      giftsCount: giftsRes.count || 0,
-      challengeSolvesCount: challengeRes.count || 0,
-    },
   });
 
-  // Ensure public directory exists and copy logo.jpg
   const publicDir = path.join(studioDir, 'public');
   fs.mkdirSync(publicDir, { recursive: true });
   const rootLogo = path.join(repoRoot, 'public', 'logo.jpg');
@@ -80,7 +70,7 @@ async function main() {
   fs.writeFileSync(outFile, JSON.stringify(payload, null, 2), 'utf8');
 
   console.log(
-    `Synced "${seasonAlbum.title}" (${modeArg}): ${storyboard.slides.length} scenes, ~${Math.round(
+    `Synced "${seasonAlbum.title}" (${modeArg}): ${storyboard.slides.length} shots, ~${Math.round(
       storyboard.totalDurationMs / 1000
     )}s, music.mp3=${hasMusic}`
   );
