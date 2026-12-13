@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { BIBLE_CHARACTERS } from '@/data/bible-characters';
 import { getCairoChallengeCutoffDate } from '@/lib/egyptTime';
 import { DEFAULT_SECRET_SANTA_USERS } from '@/lib/secretSanta';
+import type { RecapStats } from '@/lib/semesterRecap';
 import WalletTabs from './WalletTabs';
 
 export default async function WalletPage(props: {
@@ -45,6 +46,9 @@ export default async function WalletPage(props: {
     recvRawRes,
     santaPartRes,
     santaAssignRes,
+    totalVersesCountRes,
+    totalGiftsCountRes,
+    totalChallengeSubsCountRes,
     cookieStore,
   ] = await Promise.all([
     supabase
@@ -121,6 +125,18 @@ export default async function WalletPage(props: {
       .order('created_at', { ascending: false })
       .limit(1)
       .then(r => r, () => ({ data: null, error: { message: 'missing' } })),
+    adminClient
+      .from('verses')
+      .select('id', { count: 'exact', head: true })
+      .then(r => r, () => ({ count: 0 })),
+    adminClient
+      .from('gifts')
+      .select('id', { count: 'exact', head: true })
+      .then(r => r, () => ({ count: 0 })),
+    adminClient
+      .from('challenge_submissions')
+      .select('id', { count: 'exact', head: true })
+      .then(r => r, () => ({ count: 0 })),
     cookies(),
   ]);
 
@@ -135,6 +151,13 @@ export default async function WalletPage(props: {
   const verses = versesRes.data || [];
   const events = eventsRes.data || [];
   const memoryAlbums = albumsRes.data || [];
+  const isMemberProfile = profileRes.data?.role === 'user';
+  const recapStats: Partial<RecapStats> = {
+    memberCount: (membersRes.data?.length || 0) + (isMemberProfile ? 1 : 0),
+    versesCount: totalVersesCountRes.count || 0,
+    giftsCount: totalGiftsCountRes.count || 0,
+    challengeSolvesCount: totalChallengeSubsCountRes.count || 0,
+  };
 
   const todayChallenge = challengeRes.data || null;
   let userSubmission: { solved_at: string; coins_awarded: number } | null = null;
@@ -286,6 +309,7 @@ export default async function WalletPage(props: {
         collectedPackages={collectedPackages}
         verses={verses}
         memoryAlbums={memoryAlbums}
+        recapStats={recapStats}
         events={events}
         todayChallenge={todayChallenge}
         challengeCharacter={challengeCharacter}

@@ -2,7 +2,9 @@
 
 import { useState, useRef } from 'react'
 import { createClient } from '@/utils/supabase/client'
-import { Plus, Upload, Trash2, FolderOpen, X, Loader2, Camera, ChevronRight, FolderPlus } from 'lucide-react'
+import { Plus, Upload, Trash2, FolderOpen, X, Loader2, Camera, ChevronRight, FolderPlus, Film } from 'lucide-react'
+import RecapPlayerModal from '@/components/RecapPlayerModal'
+import type { RecapStats } from '@/lib/semesterRecap'
 
 interface Photo {
   id: string
@@ -21,11 +23,13 @@ interface Album {
 
 interface MemoriesAdminProps {
   initialAlbums: Album[]
+  recapStats?: Partial<RecapStats>
 }
 
-export default function MemoriesAdmin({ initialAlbums }: MemoriesAdminProps) {
+export default function MemoriesAdmin({ initialAlbums, recapStats }: MemoriesAdminProps) {
   const supabase = createClient()
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
+  const [recapAlbum, setRecapAlbum] = useState<Album | null>(null)
 
   // Navigation path: array of album IDs for nested navigation
   const [history, setHistory] = useState<string[]>([])
@@ -55,6 +59,8 @@ export default function MemoriesAdmin({ initialAlbums }: MemoriesAdminProps) {
     if (currentAlbumId === null) return !a.parent_id
     return a.parent_id === currentAlbumId
   })
+  const targetRecapAlbum = currentAlbum || albums.find(a => !a.parent_id && getTotalPhotos(a) > 0) || null
+  const targetRecapHasPhotos = targetRecapAlbum ? getTotalPhotos(targetRecapAlbum) > 0 : false
 
   // Direct photos in current album
   const currentPhotos = currentAlbum?.memory_photos || []
@@ -356,7 +362,16 @@ export default function MemoriesAdmin({ initialAlbums }: MemoriesAdminProps) {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {targetRecapAlbum && targetRecapHasPhotos && (
+            <button
+              onClick={() => setRecapAlbum(targetRecapAlbum)}
+              className="flex items-center gap-1.5 bg-[#2E4034] text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-[#416047] transition-colors cursor-pointer shadow-sm"
+            >
+              <Film className="w-4 h-4 text-[#F3C7A4]" />
+              <span>Recap &amp; Video</span>
+            </button>
+          )}
           {currentAlbum && (
             <button
               onClick={() => fileInputRef.current?.click()}
@@ -585,6 +600,15 @@ export default function MemoriesAdmin({ initialAlbums }: MemoriesAdminProps) {
             </div>
           )}
         </div>
+      )}
+
+      {recapAlbum && (
+        <RecapPlayerModal
+          seasonAlbum={recapAlbum}
+          allAlbums={albums}
+          stats={recapStats}
+          onClose={() => setRecapAlbum(null)}
+        />
       )}
     </div>
   )

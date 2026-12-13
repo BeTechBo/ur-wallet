@@ -1,7 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { X, ChevronLeft, ChevronRight, Images, Folder, Calendar } from 'lucide-react'
+import { X, ChevronLeft, ChevronRight, Images, Folder, Calendar, Film, Sparkles } from 'lucide-react'
+import RecapPlayerModal from '@/components/RecapPlayerModal'
+import type { RecapStats } from '@/lib/semesterRecap'
 
 interface Photo {
   id: string
@@ -20,12 +22,14 @@ interface Album {
 
 interface MemoriesViewProps {
   albums: Album[]
+  recapStats?: Partial<RecapStats>
 }
 
-export default function MemoriesView({ albums }: MemoriesViewProps) {
+export default function MemoriesView({ albums, recapStats }: MemoriesViewProps) {
   // history of album IDs: [] = root (e.g. Fall 2026, Spring 2026)
   const [history, setHistory] = useState<string[]>([])
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
+  const [recapAlbum, setRecapAlbum] = useState<Album | null>(null)
 
   const currentAlbumId = history.length > 0 ? history[history.length - 1] : null
   const currentAlbum = currentAlbumId ? albums.find(a => a.id === currentAlbumId) || null : null
@@ -101,8 +105,43 @@ export default function MemoriesView({ albums }: MemoriesViewProps) {
     )
   }
 
+  // Root season album eligible for featured recap banner
+  const featuredSeason = !currentAlbum
+    ? albums.find(a => !a.parent_id && getTotalPhotos(a) > 0) || null
+    : null
+  const currentTotalPhotos = currentAlbum ? getTotalPhotos(currentAlbum) : 0
+
   return (
     <div>
+      {/* Featured Semester Recap Banner at Root */}
+      {featuredSeason && (
+        <div className="mb-8 rounded-2xl bg-gradient-to-r from-[#2E4034] via-[#3B5243] to-[#2E4034] p-5 sm:p-6 text-[#FCF8F2] shadow-md border border-[#D97746]/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#D97746]/25 border border-[#D97746]/50 flex items-center justify-center shrink-0 text-[#F3C7A4]">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[#F3C7A4]">
+                Semester Recap Experience
+              </p>
+              <h3 className="text-lg sm:text-xl font-black leading-snug mt-0.5">
+                Relive {featuredSeason.title} with The Upper Room
+              </h3>
+              <p className="text-xs sm:text-sm text-white/75 mt-1">
+                Watch an animated story of {getTotalPhotos(featuredSeason)} memories, chapters, and verses — or save it as a video.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setRecapAlbum(featuredSeason)}
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#D97746] hover:bg-[#c56737] text-white font-black text-xs uppercase tracking-wider shadow-md hover:scale-[1.02] transition-all shrink-0 cursor-pointer"
+          >
+            <Film className="w-4 h-4" />
+            <span>Watch {featuredSeason.title} Recap</span>
+          </button>
+        </div>
+      )}
+
       {/* Breadcrumb Navigation */}
       {history.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 mb-6 text-sm">
@@ -135,21 +174,32 @@ export default function MemoriesView({ albums }: MemoriesViewProps) {
 
       {/* Album Header Info if viewing inside an album */}
       {currentAlbum && (
-        <div className="mb-8">
-          <h2 className="text-2xl font-black text-foreground">{currentAlbum.title}</h2>
-          {currentAlbum.event_date && (
-            <p className="text-foreground/50 text-sm mt-1 flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-secondary" />
-              {new Date(currentAlbum.event_date + 'T00:00:00').toLocaleDateString('en-US', {
-                weekday: 'long',
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric'
-              })}
-            </p>
-          )}
-          {currentAlbum.description && (
-            <p className="text-foreground/70 text-sm mt-2 leading-relaxed">{currentAlbum.description}</p>
+        <div className="mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-black text-foreground">{currentAlbum.title}</h2>
+            {currentAlbum.event_date && (
+              <p className="text-foreground/50 text-sm mt-1 flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-secondary" />
+                {new Date(currentAlbum.event_date + 'T00:00:00').toLocaleDateString('en-US', {
+                  weekday: 'long',
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric'
+                })}
+              </p>
+            )}
+            {currentAlbum.description && (
+              <p className="text-foreground/70 text-sm mt-2 leading-relaxed">{currentAlbum.description}</p>
+            )}
+          </div>
+          {currentTotalPhotos > 0 && (
+            <button
+              onClick={() => setRecapAlbum(currentAlbum)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2E4034] hover:bg-[#416047] text-white font-bold text-xs uppercase tracking-wider shadow-sm transition-colors shrink-0 cursor-pointer self-start"
+            >
+              <Film className="w-4 h-4 text-[#F3C7A4]" />
+              <span>Watch Recap</span>
+            </button>
           )}
         </div>
       )}
@@ -319,6 +369,16 @@ export default function MemoriesView({ albums }: MemoriesViewProps) {
             </button>
           )}
         </div>
+      )}
+
+      {/* Semester Recap Player Modal */}
+      {recapAlbum && (
+        <RecapPlayerModal
+          seasonAlbum={recapAlbum}
+          allAlbums={albums}
+          stats={recapStats}
+          onClose={() => setRecapAlbum(null)}
+        />
       )}
     </div>
   )

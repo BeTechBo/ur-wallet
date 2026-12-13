@@ -1,0 +1,27 @@
+{
+  "name": "ur-recap-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion studio and 1080p MP4 generator for The Upper Room Semester Recap",
+  "scripts": {
+    "sync": "node --experimental-strip-types scripts/sync-recap-data.ts",
+    "sync:full": "node --experimental-strip-types scripts/sync-recap-data.ts --full",
+    "studio": "npm run sync && npx remotion studio src/index.ts",
+    "render:landscape": "npm run sync && npx remotion render src/index.ts UpperRoomRecapLandscape out/semester-recap-1080p.mp4",
+    "render:portrait": "npm run sync && npx remotion render src/index.ts UpperRoomRecapPortrait out/semester-recap-vertical.mp4",
+    "render:all": "npm run render:landscape && npm run render:portrait"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.400",
+    "@supabase/supabase-js": "^2.112.4",
+    "dotenv": "^17.4.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.400"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}
