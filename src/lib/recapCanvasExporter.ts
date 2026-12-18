@@ -49,7 +49,8 @@ function drawCoverSource(
   h: number,
   scale = 1,
   panX = 0,
-  panY = 0
+  panY = 0,
+  verticalAnchor = 0.35
 ) {
   const imgRatio = srcW / Math.max(1, srcH);
   const boxRatio = w / Math.max(1, h);
@@ -63,13 +64,14 @@ function drawCoverSource(
     drawH = drawW / imgRatio;
   }
   const dx = x + (w - drawW) / 2 + panX;
-  const dy = y + (h - drawH) / 2 + panY;
+  const dy = y + (h - drawH) * verticalAnchor + panY;
   ctx.drawImage(src, dx, dy, drawW, drawH);
 }
 
 /**
- * Scales an image down once to target frame resolution and pre-renders any blurred
- * backdrop once, preventing expensive per-frame rescaling or blur() filter stalls.
+ * Scales an image down once to crisp target resolution and pre-renders a smooth
+ * ambient backdrop whenever the photo aspect ratio differs from the video frame,
+ * ensuring zero cropping of people/heads and fast per-frame blitting.
  */
 function prebakePhoto(
   img: HTMLImageElement,
@@ -78,7 +80,7 @@ function prebakePhoto(
 ): PrebakedPhoto {
   const natW = Math.max(1, img.naturalWidth);
   const natH = Math.max(1, img.naturalHeight);
-  const maxDim = Math.max(targetW, targetH) * 1.15;
+  const maxDim = Math.max(targetW, targetH) * 1.25;
   const scaleDown = Math.min(1, maxDim / Math.max(natW, natH));
   const sharpW = Math.max(2, Math.round(natW * scaleDown));
   const sharpH = Math.max(2, Math.round(natH * scaleDown));
@@ -88,23 +90,40 @@ function prebakePhoto(
   sharp.height = sharpH;
   const sCtx = sharp.getContext('2d');
   if (sCtx) {
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
     sCtx.drawImage(img, 0, 0, sharpW, sharpH);
   }
 
   const imgRatio = natW / natH;
   const frameRatio = targetW / targetH;
-  const mismatch = Math.max(imgRatio / frameRatio, frameRatio / imgRatio);
+  const ratioDiff = Math.abs(imgRatio / frameRatio - 1);
 
   let blurredBg: HTMLCanvasElement | null = null;
-  if (mismatch > 1.65) {
-    // Render blur on a quarter-res buffer first, then draw smoothly onto target canvas (fast & crisp)
-    const tiny = document.createElement('canvas');
-    tiny.width = Math.round(targetW / 4);
-    tiny.height = Math.round(targetH / 4);
-    const tCtx = tiny.getContext('2d');
-    if (tCtx) {
-      tCtx.filter = 'blur(8px) brightness(0.45)';
-      drawCoverSource(tCtx, sharp, sharpW, sharpH, -10, -10, tiny.width + 20, tiny.height + 20, 1.12);
+  if (ratioDiff > 0.02) {
+    // Pre-bake blurred backdrop at half resolution for clean gradients and zero per-frame blur cost
+    const half = document.createElement('canvas');
+    half.width = Math.round(targetW / 2);
+    half.height = Math.round(targetH / 2);
+    const hCtx = half.getContext('2d');
+    if (hCtx) {
+      hCtx.imageSmoothingEnabled = true;
+      hCtx.imageSmoothingQuality = 'high';
+      hCtx.filter = 'blur(18px) brightness(0.42)';
+      drawCoverSource(
+        hCtx,
+        sharp,
+        sharpW,
+        sharpH,
+        -24,
+        -24,
+        half.width + 48,
+        half.height + 48,
+        1.14,
+        0,
+        0,
+        0.5
+      );
     }
 
     blurredBg = document.createElement('canvas');
@@ -113,7 +132,8 @@ function prebakePhoto(
     const bCtx = blurredBg.getContext('2d');
     if (bCtx) {
       bCtx.imageSmoothingEnabled = true;
-      bCtx.drawImage(tiny, 0, 0, targetW, targetH);
+      bCtx.imageSmoothingQuality = 'high';
+      bCtx.drawImage(half, 0, 0, targetW, targetH);
     }
   }
 
@@ -160,6 +180,11 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+/**
+ * Draws a photo cleanly inside the frame (`contain`) with an instant blurred ambient
+ * backdrop whenever aspect ratios differ, matching the live player and Remotion studio
+ * so the upper part and edges of photos are never cropped off.
+ */
 function drawReelPhoto(
   ctx: CanvasRenderingContext2D,
   asset: PrebakedPhoto,
@@ -167,12 +192,13 @@ function drawReelPhoto(
   h: number,
   zoom: number,
   panX: number,
-  panY: number
+  panY: number,
+  allowBackdrop = true
 ) {
   ctx.fillStyle = '#090B0A';
   ctx.fillRect(0, 0, w, h);
 
-  if (!asset.blurredBg) {
+  if (!asset.blurredBg || !allowBackdrop) {
     drawCoverSource(
       ctx,
       asset.sharp,
@@ -184,7 +210,8 @@ function drawReelPhoto(
       h,
       zoom,
       panX,
-      panY
+      panY,
+      0.35
     );
     return;
   }
@@ -193,33 +220,20 @@ function drawReelPhoto(
   ctx.drawImage(asset.blurredBg, 0, 0, w, h);
 
   const imgRatio = asset.naturalWidth / Math.max(1, asset.naturalHeight);
-  let drawW = w;
-  let drawH = w / imgRatio;
-  if (drawH > h) {
-    drawH = h;
-    drawW = h * imgRatio;
+  let fitW = w;
+  let fitH = w / imgRatio;
+  if (fitH > h) {
+    fitH = h;
+    fitW = h * imgRatio;
   }
-  const fx = (w - drawW) / 2;
-  const fy = (h - drawH) / 2;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(fx, fy, drawW, drawH);
-  ctx.clip();
-  drawCoverSource(
-    ctx,
-    asset.sharp,
-    asset.naturalWidth,
-    asset.naturalHeight,
-    fx,
-    fy,
-    drawW,
-    drawH,
-    zoom,
-    panX,
-    panY
-  );
-  ctx.restore();
+  // Gentle breathing scale inside the frame without cutting off heads/upper subjects
+  const drawW = fitW * zoom;
+  const drawH = fitH * zoom;
+  const fx = (w - drawW) / 2 + panX;
+  const fy = (h - drawH) / 2 + panY;
+
+  ctx.drawImage(asset.sharp, fx, fy, drawW, drawH);
 }
 
 function renderSlideToCanvas(
@@ -231,13 +245,14 @@ function renderSlideToCanvas(
   assets: LoadedAssets
 ) {
   const isPortrait = h > w;
+  const scaleFactor = w / (isPortrait ? 720 : 1280);
   const p = Math.min(1, Math.max(0, progress));
   const k = easeInOutQuad(p);
 
   if (slide.kind === 'opening') {
     const asset = slide.photoUrl ? assets.get(slide.photoUrl) || null : null;
     if (asset) {
-      drawReelPhoto(ctx, asset, w, h, 1.06 - k * 0.05, 0, 0);
+      drawReelPhoto(ctx, asset, w, h, 1.03 - k * 0.03, 0, 0, true);
     } else {
       ctx.fillStyle = '#0B0E0C';
       ctx.fillRect(0, 0, w, h);
@@ -250,12 +265,12 @@ function renderSlideToCanvas(
     ctx.globalAlpha = easeOutCubic(Math.min(1, p / 0.35));
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.font = `600 ${isPortrait ? 18 : 15}px system-ui, sans-serif`;
-    ctx.fillText('THE UPPER ROOM', w / 2, h / 2 - (isPortrait ? 44 : 38));
+    ctx.font = `600 ${Math.round((isPortrait ? 18 : 15) * scaleFactor)}px system-ui, sans-serif`;
+    ctx.fillText('THE UPPER ROOM', w / 2, h / 2 - Math.round((isPortrait ? 44 : 38) * scaleFactor));
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `800 ${isPortrait ? 66 : 64}px Georgia, serif`;
-    ctx.fillText(slide.seasonTitle, w / 2, h / 2 + (isPortrait ? 26 : 24));
+    ctx.font = `800 ${Math.round((isPortrait ? 66 : 64) * scaleFactor)}px Georgia, serif`;
+    ctx.fillText(slide.seasonTitle, w / 2, h / 2 + Math.round((isPortrait ? 26 : 24) * scaleFactor));
     ctx.restore();
     return;
   }
@@ -263,15 +278,17 @@ function renderSlideToCanvas(
   if (slide.kind === 'shot') {
     const asset = assets.get(slide.photoUrl) || null;
     if (asset) {
-      const zoom = 1 + k * 0.055;
+      // Keep zoom subtle (0.98 -> 1.015) so the top edge is never cut off
+      const zoom = 0.985 + k * 0.03;
+      const shift = Math.round(6 * scaleFactor);
       const panMap = [
-        [k * 16 - 8, 0],
-        [-k * 16 + 8, 0],
-        [0, k * 12 - 6],
-        [k * 10 - 5, -k * 8 + 4],
+        [k * shift - shift / 2, 0],
+        [-k * shift + shift / 2, 0],
+        [0, k * shift - shift / 2],
+        [k * (shift * 0.75) - shift * 0.375, 0],
       ];
       const [panX, panY] = panMap[slide.motionVariant % 4];
-      drawReelPhoto(ctx, asset, w, h, zoom, panX, panY);
+      drawReelPhoto(ctx, asset, w, h, zoom, panX, panY, true);
     } else {
       ctx.fillStyle = '#090B0A';
       ctx.fillRect(0, 0, w, h);
@@ -289,17 +306,21 @@ function renderSlideToCanvas(
       ctx.save();
       ctx.globalAlpha = Math.max(0, labelAlpha);
       ctx.textAlign = 'left';
-      const padX = isPortrait ? 44 : 60;
-      const baseY = h - (isPortrait ? 78 : 54);
+      const padX = Math.round((isPortrait ? 44 : 60) * scaleFactor);
+      const baseY = h - Math.round((isPortrait ? 78 : 54) * scaleFactor);
 
       if (slide.dateLabel) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.font = `600 ${isPortrait ? 18 : 14}px system-ui, sans-serif`;
-        ctx.fillText(slide.dateLabel.toUpperCase(), padX, baseY - (isPortrait ? 38 : 32));
+        ctx.font = `600 ${Math.round((isPortrait ? 18 : 14) * scaleFactor)}px system-ui, sans-serif`;
+        ctx.fillText(
+          slide.dateLabel.toUpperCase(),
+          padX,
+          baseY - Math.round((isPortrait ? 38 : 32) * scaleFactor)
+        );
       }
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `700 ${isPortrait ? 34 : 30}px Georgia, serif`;
+      ctx.font = `700 ${Math.round((isPortrait ? 34 : 30) * scaleFactor)}px Georgia, serif`;
       ctx.fillText(slide.eventLabel, padX, baseY);
       ctx.restore();
     }
@@ -309,7 +330,7 @@ function renderSlideToCanvas(
   if (slide.kind === 'stats') {
     const asset = slide.photoUrl ? assets.get(slide.photoUrl) || null : null;
     if (asset) {
-      drawReelPhoto(ctx, asset, w, h, 1 + k * 0.04, 0, 0);
+      drawReelPhoto(ctx, asset, w, h, 1 + k * 0.025, 0, 0, true);
     } else {
       ctx.fillStyle = '#0B0E0C';
       ctx.fillRect(0, 0, w, h);
@@ -327,20 +348,20 @@ function renderSlideToCanvas(
 
     ctx.save();
     ctx.globalAlpha = easeOutCubic(Math.min(1, p / 0.3));
-    const colW = isPortrait ? w * 0.78 : 540;
+    const colW = isPortrait ? w * 0.78 : Math.round(540 * scaleFactor);
     const leftX = (w - colW) / 2;
     const rightX = leftX + colW;
-    const rowH = isPortrait ? 84 : 74;
+    const rowH = Math.round((isPortrait ? 84 : 74) * scaleFactor);
     const totalH = rows.length * rowH;
     let y = (h - totalH) / 2;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.font = `600 ${isPortrait ? 16 : 13}px system-ui, sans-serif`;
-    ctx.fillText(slide.seasonTitle.toUpperCase(), leftX, y - 24);
+    ctx.font = `600 ${Math.round((isPortrait ? 16 : 13) * scaleFactor)}px system-ui, sans-serif`;
+    ctx.fillText(slide.seasonTitle.toUpperCase(), leftX, y - Math.round(24 * scaleFactor));
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = Math.max(1, scaleFactor);
     ctx.beginPath();
     ctx.moveTo(leftX, y);
     ctx.lineTo(rightX, y);
@@ -350,13 +371,13 @@ function renderSlideToCanvas(
       const textY = y + rowH * 0.62;
       ctx.textAlign = 'left';
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `700 ${isPortrait ? 44 : 40}px Georgia, serif`;
+      ctx.font = `700 ${Math.round((isPortrait ? 44 : 40) * scaleFactor)}px Georgia, serif`;
       ctx.fillText(row.value.toLocaleString(), leftX, textY);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
-      ctx.font = `400 ${isPortrait ? 22 : 19}px system-ui, sans-serif`;
-      ctx.fillText(row.label, rightX, textY - 4);
+      ctx.font = `400 ${Math.round((isPortrait ? 22 : 19) * scaleFactor)}px system-ui, sans-serif`;
+      ctx.fillText(row.label, rightX, textY - Math.round(4 * scaleFactor));
 
       y += rowH;
       ctx.beginPath();
@@ -371,7 +392,7 @@ function renderSlideToCanvas(
   // Closing
   const asset = slide.photoUrl ? assets.get(slide.photoUrl) || null : null;
   if (asset) {
-    drawReelPhoto(ctx, asset, w, h, 1 + k * 0.04, 0, 0);
+    drawReelPhoto(ctx, asset, w, h, 1 + k * 0.025, 0, 0, true);
   } else {
     ctx.fillStyle = '#0B0E0C';
     ctx.fillRect(0, 0, w, h);
@@ -387,9 +408,10 @@ function renderSlideToCanvas(
   const cy = h * 0.5;
 
   if (logoAsset) {
-    const size = isPortrait ? 104 : 88;
+    const size = Math.round((isPortrait ? 104 : 88) * scaleFactor);
+    const logoY = cy - Math.round((isPortrait ? 200 : 155) * scaleFactor);
     ctx.save();
-    drawRoundedRect(ctx, w / 2 - size / 2, cy - (isPortrait ? 200 : 155), size, size, 22);
+    drawRoundedRect(ctx, w / 2 - size / 2, logoY, size, size, Math.round(22 * scaleFactor));
     ctx.clip();
     drawCoverSource(
       ctx,
@@ -397,33 +419,40 @@ function renderSlideToCanvas(
       logoAsset.naturalWidth,
       logoAsset.naturalHeight,
       w / 2 - size / 2,
-      cy - (isPortrait ? 200 : 155),
+      logoY,
       size,
       size,
-      1
+      1,
+      0,
+      0,
+      0.5
     );
     ctx.restore();
   }
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `italic 600 ${isPortrait ? 26 : 22}px Georgia, serif`;
+  ctx.font = `italic 600 ${Math.round((isPortrait ? 26 : 22) * scaleFactor)}px Georgia, serif`;
   const enLines = wrapText(ctx, `"${slide.verseEn}"`, w * (isPortrait ? 0.8 : 0.66));
-  let vy = cy - (isPortrait ? 38 : 22);
+  let vy = cy - Math.round((isPortrait ? 38 : 22) * scaleFactor);
   for (const line of enLines) {
     ctx.fillText(line, w / 2, vy);
-    vy += isPortrait ? 36 : 30;
+    vy += Math.round((isPortrait ? 36 : 30) * scaleFactor);
   }
 
   ctx.save();
   ctx.direction = 'rtl';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-  ctx.font = `600 ${isPortrait ? 26 : 22}px system-ui, sans-serif`;
-  ctx.fillText(`«${slide.verseAr}»`, w / 2, vy + 18);
+  ctx.font = `600 ${Math.round((isPortrait ? 26 : 22) * scaleFactor)}px system-ui, sans-serif`;
+  ctx.fillText(`«${slide.verseAr}»`, w / 2, vy + Math.round(18 * scaleFactor));
   ctx.restore();
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.font = `600 ${isPortrait ? 17 : 14}px system-ui, sans-serif`;
-  ctx.fillText(`${slide.refEn}  •  The Upper Room · ${slide.seasonTitle}`, w / 2, vy + 68);
+  ctx.font = `600 ${Math.round((isPortrait ? 17 : 14) * scaleFactor)}px system-ui, sans-serif`;
+  ctx.fillText(
+    `${slide.refEn}  •  The Upper Room · ${slide.seasonTitle}`,
+    w / 2,
+    vy + Math.round(68 * scaleFactor)
+  );
   ctx.restore();
 }
 
@@ -454,24 +483,43 @@ function renderTimelineFrame(
   }
 }
 
-async function pickWebCodecsVideoConfig(width: number, height: number): Promise<VideoEncoderConfig | null> {
+async function pickWebCodecsTarget(
+  aspectRatio: RecapAspectRatio
+): Promise<{ width: number; height: number; videoConfig: VideoEncoderConfig } | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
-  const codecs = ['avc1.420028', 'avc1.4d0028', 'avc1.640028', 'avc1.42E01E'];
-  for (const codec of codecs) {
-    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
-      try {
-        const cfg: VideoEncoderConfig = {
-          codec,
-          width,
-          height,
-          bitrate: 5_000_000,
-          framerate: 30,
-          hardwareAcceleration,
-        };
-        const res = await VideoEncoder.isConfigSupported(cfg);
-        if (res.supported) return cfg;
-      } catch {
-        // Try next codec candidate
+
+  const resolutions =
+    aspectRatio === '9:16'
+      ? [
+          { width: 1080, height: 1920, bitrate: 8_500_000 },
+          { width: 720, height: 1280, bitrate: 6_000_000 },
+        ]
+      : [
+          { width: 1920, height: 1080, bitrate: 8_500_000 },
+          { width: 1280, height: 720, bitrate: 6_000_000 },
+        ];
+
+  const codecs = ['avc1.640028', 'avc1.4d0028', 'avc1.420028', 'avc1.64002a', 'avc1.42E01E'];
+
+  for (const resSpec of resolutions) {
+    for (const codec of codecs) {
+      for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
+        try {
+          const cfg: VideoEncoderConfig = {
+            codec,
+            width: resSpec.width,
+            height: resSpec.height,
+            bitrate: resSpec.bitrate,
+            framerate: 30,
+            hardwareAcceleration,
+          };
+          const res = await VideoEncoder.isConfigSupported(cfg);
+          if (res.supported) {
+            return { width: resSpec.width, height: resSpec.height, videoConfig: cfg };
+          }
+        } catch {
+          // Try next codec candidate
+        }
       }
     }
   }
@@ -548,6 +596,8 @@ async function exportWithWebCodecs(params: {
   canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Could not initialize video canvas.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   let renderedAudio: AudioBuffer | null = null;
   let audioConfig: AudioEncoderConfig | null = null;
@@ -560,7 +610,7 @@ async function exportWithWebCodecs(params: {
           codec: 'mp4a.40.2',
           numberOfChannels: renderedAudio.numberOfChannels,
           sampleRate: renderedAudio.sampleRate,
-          bitrate: 128_000,
+          bitrate: 192_000,
         };
         const sup = await AudioEncoder.isConfigSupported(candidate);
         if (sup.supported) audioConfig = candidate;
@@ -615,6 +665,7 @@ async function exportWithWebCodecs(params: {
   const totalFrames = Math.ceil((totalMs / 1000) * fps);
   const frameDurationUs = Math.round(1_000_000 / fps);
   const fadeMs = 350;
+  const resTag = Math.min(width, height) >= 1080 ? '1080p' : '720p';
 
   try {
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
@@ -646,7 +697,7 @@ async function exportWithWebCodecs(params: {
         onProgress({
           phase: 'recording',
           percent: Math.min(92, pct),
-          label: `Encoding MP4 (${Math.round((frameIdx / totalFrames) * 100)}%)...`,
+          label: `Encoding ${resTag} MP4 (${Math.round((frameIdx / totalFrames) * 100)}%)...`,
         });
         await new Promise(r => setTimeout(r, 0));
       }
@@ -749,6 +800,8 @@ function exportWithMediaRecorder(params: {
   canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Could not initialize video canvas.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const audioCtrl = new RecapAudioController();
   if (customAudioFile) {
@@ -765,7 +818,7 @@ function exportWithMediaRecorder(params: {
   const { mimeType, ext } = pickMediaRecorderMimeType();
   const recorder = new MediaRecorder(
     combinedStream,
-    mimeType ? { mimeType, videoBitsPerSecond: 4_500_000 } : { videoBitsPerSecond: 4_500_000 }
+    mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : { videoBitsPerSecond: 6_000_000 }
   );
 
   const chunks: Blob[] = [];
@@ -852,8 +905,18 @@ export async function exportRecapVideo(params: {
   signal: AbortSignal;
 }): Promise<{ blob: Blob; filename: string }> {
   const { storyboard, aspectRatio, customAudioFile, onProgress, signal } = params;
-  const width = aspectRatio === '9:16' ? 720 : 1280;
-  const height = aspectRatio === '9:16' ? 1280 : 720;
+
+  const webCodecsTarget = await pickWebCodecsTarget(aspectRatio);
+  const width = webCodecsTarget
+    ? webCodecsTarget.width
+    : aspectRatio === '9:16'
+    ? 720
+    : 1280;
+  const height = webCodecsTarget
+    ? webCodecsTarget.height
+    : aspectRatio === '9:16'
+    ? 1280
+    : 720;
 
   const assets: LoadedAssets = new Map();
   const urls = storyboard.photoUrls;
@@ -878,10 +941,9 @@ export async function exportRecapVideo(params: {
   }
   const totalMs = Math.max(1000, cursor);
 
-  const webCodecsConfig = await pickWebCodecsVideoConfig(width, height);
-  if (webCodecsConfig) {
+  if (webCodecsTarget) {
     return exportWithWebCodecs({
-      videoConfig: webCodecsConfig,
+      videoConfig: webCodecsTarget.videoConfig,
       storyboard,
       aspectRatio,
       timeline,
